@@ -53,6 +53,7 @@ from std.reflection import call_location, reflect, SourceLocation
 from std.sys import bit_width_of, size_of, CompilationTarget
 from std.sys.info import is_gpu
 from std.time import monotonic
+from std.runtime._asyncrt import TaskGroup
 from max.gpu.host._hal import (
     Buffer,
     Context,
@@ -162,6 +163,10 @@ trait _HALFunctionEnqueuer:
         self,
     ) -> ArcPointer[Stream[get_device_spec[0]()]]:
         ...
+
+
+__async def _run_cpu_range_item[F: def(Int) -> None](func: Pointer[F, _], idx: Int):
+    func[](idx)
 
 
 @fieldwise_init
@@ -1985,9 +1990,8 @@ struct DeviceContextBase[target: CompilationTarget = default_accelerator()](
         The function is called as `func(i)` for each `i` in `range(count)`.
 
         The HAL backend has no host-function enqueue plugin entry, so the range
-        runs serially and synchronously here; `synchronize()` is then a no-op
-        for this work. Results match the legacy backend; only the parallelism
-        differs.
+        runs synchronously here on the async runtime's worker threads;
+        `synchronize()` is then a no-op for this work.
 
         Parameters:
             FuncType: The type of function to execute.
@@ -2003,8 +2007,10 @@ struct DeviceContextBase[target: CompilationTarget = default_accelerator()](
             raise Error(
                 "enqueue_cpu_range is only supported on CPU DeviceContexts"
             )
+        var tasks = TaskGroup()
         for i in range(count):
-            func(i)
+            tasks.create_task(_run_cpu_range_item(Pointer(to=func), i))
+        tasks.wait()
 
     @inline(.always)
     def execution_time[
