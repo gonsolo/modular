@@ -110,6 +110,12 @@ struct LoadOpReverse
       return success();
     Value grad = gutils->diffe(load, b);
     Value shadowPtr = gutils->popCache(caches.front(), b);
+    if (gutils->AtomicAdd) {
+      POP::AtomicRMWOp::create(b, load.getLoc(), grad.getType(),
+                               POP::AtomicBinOp::ADD, shadowPtr, grad,
+                               POP::AtomicOrdering::MONOTONIC, StringAttr());
+      return success();
+    }
     Value old = POP::LoadOp::create(b, load.getLoc(), shadowPtr);
     POP::StoreOp::create(b, load.getLoc(),
                          iface.createAddOp(b, load.getLoc(), old, grad),

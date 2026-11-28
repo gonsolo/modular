@@ -10,6 +10,7 @@
 #include "Mojo/KGENDialect/KGENTypes.h"
 #include "Mojo/POPDialect/POPOps.h"
 #include "Mojo/TransformUtils/InliningUtils.h"
+#include "Support/MDialect/MAttrs.h"
 #include "Passes/Passes.h"
 #include "mlir/Dialect/Arith/IR/Arith.h"
 #include "mlir/Dialect/ControlFlow/IR/ControlFlow.h"
@@ -133,6 +134,8 @@ struct ConvertEnzymeCallsPass
     };
     if (failed(convertWithVjp(module, symbols)))
       return signalPassFailure();
+    auto target = M::lookupTargetInfo(module);
+    bool gpu = target && (target.isGPU() || target.getTriple().isSPIRV());
     SmallVector<POP::ExternalCallOp> calls;
     module.walk([&](POP::ExternalCallOp call) {
       if (cast<StringAttr>(call.getFuncAttr()).getValue().starts_with(
@@ -180,13 +183,19 @@ struct ConvertEnzymeCallsPass
         }
         retAct.push_back(act(enzyme::Activity::enzyme_activenoneed));
         auto simd = cast<KGEN::SIMDType>(type);
-        auto one = KGEN::SIMDAttr::get(
-            KGEN::DTypeValue(APFloat(1.0), *simd.getResolvedDType()), simd);
+        KGEN::KGENDType dtype = *simd.getResolvedDType();
+        APFloat oneVal(1.0);
+        bool lost;
+        oneVal.convert(*dtype.getFloatSemantics(), APFloat::rmNearestTiesToEven,
+                       &lost);
+        auto one = KGEN::SIMDAttr::get(KGEN::DTypeValue(oneVal, dtype), simd);
         inputs.push_back(KGEN::ParamConstantOp::create(b, call.getLoc(), one));
       }
       auto ad = enzyme::AutoDiffOp::create(
           b, call.getLoc(), call.getResultTypes(), sym, inputs,
           b.getArrayAttr(argAct), b.getArrayAttr(retAct));
+      // GPU threads accumulate into shared shadows.
+      ad.setAtomicAdd(gpu);
       call.replaceAllUsesWith(ad.getResults());
       call.erase();
       eraseIfDead(fnValue);
