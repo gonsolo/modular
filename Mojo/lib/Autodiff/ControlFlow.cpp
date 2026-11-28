@@ -608,9 +608,65 @@ LogicalResult normalizeLoop(HLCF::LoopOp loop) {
   return success();
 }
 
+/// if c0 {T0} elif {C1 -> c1} {T1} ... else {E}  ->  nested if/else, so every
+/// if has exactly a then and an else region.
+/// A condition region may pass values on; they arrive as arguments of the then
+/// region after it and of the next arm (the final else included).
+void buildElifChain(HLCF::IfOp op, Block *into, unsigned pair,
+                    ValueRange carried) {
+  Location loc = op.getLoc();
+  auto elifs = op.getElifRegions();
+  if (2 * pair == elifs.size()) {
+    Block &e = op.getElseRegion().front();
+    for (auto [arg, v] : llvm::zip(e.getArguments(), carried))
+      arg.replaceAllUsesWith(v);
+    e.eraseArguments(0, e.getNumArguments());
+    into->getOperations().splice(into->end(), e.getOperations());
+    return;
+  }
+  Block &condBlk = elifs[2 * pair].front();
+  auto condYield = cast<HLCF::IfElifCondYieldOp>(condBlk.getTerminator());
+  Value cond = condYield->getOperand(0);
+  auto extras = condYield->getOperands().drop_front();
+  into->getOperations().splice(into->end(), condBlk.getOperations(),
+                               condBlk.begin(), condYield->getIterator());
+  OpBuilder b = OpBuilder::atBlockEnd(into);
+  auto inner = HLCF::IfOp::create(b, loc, op.getResultTypes(), cond);
+  inner.getThenRegion().takeBody(elifs[2 * pair + 1]);
+  Block &thenBlk = inner.getThenRegion().front();
+  for (auto [arg, v] : llvm::zip(thenBlk.getArguments(), extras))
+    arg.replaceAllUsesWith(v);
+  thenBlk.eraseArguments(0, thenBlk.getNumArguments());
+  Block *elseBlk = new Block();
+  inner.getElseRegion().push_back(elseBlk);
+  buildElifChain(op, elseBlk, pair + 1, extras);
+  OpBuilder yb = OpBuilder::atBlockEnd(into);
+  HLCF::YieldOp::create(yb, loc, inner.getResults());
+}
+
+void lowerElifs(Operation *fn) {
+  SmallVector<HLCF::IfOp> ifs;
+  fn->walk<WalkOrder::PostOrder>([&](HLCF::IfOp op) {
+    if (!op.getElifRegions().empty())
+      ifs.push_back(op);
+  });
+  for (HLCF::IfOp op : ifs) {
+    OpBuilder b(op);
+    auto outer =
+        HLCF::IfOp::create(b, op.getLoc(), op.getResultTypes(), op.getCond());
+    outer.getThenRegion().takeBody(op.getThenRegion());
+    Block *elseBlk = new Block();
+    outer.getElseRegion().push_back(elseBlk);
+    buildElifChain(op, elseBlk, 0, {});
+    op->replaceAllUsesWith(outer.getResults());
+    op->erase();
+  }
+}
+
 } // namespace
 
 LogicalResult M::Autodiff::normalizeLoops(Operation *fn) {
+  lowerElifs(fn);
   SmallVector<HLCF::LoopOp> loops;
   fn->walk<WalkOrder::PostOrder>([&](HLCF::LoopOp loop) {
     loops.push_back(loop);
