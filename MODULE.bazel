@@ -37,3 +37,11 @@ include("//bazel/public-patches:llvm.MODULE.bazel")
 cfg_workaround = use_repo_rule("//bazel/internal:cfg_workaround.bzl", "cfg_workaround")
 
 cfg_workaround(name = "cfg_workaround.bzl")
+
+new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
+
+new_local_repository(
+    name = "enzyme",
+    build_file = "//bazel/enzyme:enzyme.BUILD",
+    path = "/mnt/storage/enzyme-autodiff/enzyme",
+)
