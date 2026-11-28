@@ -100,8 +100,11 @@ struct ConvertEnzymeCallsPass
           cast<KGEN::SymbolConstantAttr>(closure.getCallee()).getSymbol());
       auto fn = symbols.lookup<FunctionOpInterface>(sym.getValue());
       if (auto kfn = dyn_cast<KGEN::FuncOp>(fn.getOperation()))
-        if (failed(inlineCallees(kfn, symbols)))
+        if (failed(inlineCallees(kfn, symbols)) ||
+            failed(M::Autodiff::normalizeLoops(kfn)))
           return signalPassFailure();
+      if (std::getenv("MOJO_AD_DUMP_INPUT"))
+        fn->print(llvm::errs());
       SmallVector<Attribute> argAct, retAct;
       SmallVector<Value> inputs;
       unsigned next = 1;
@@ -210,9 +213,11 @@ void M::Autodiff::registerDialects(DialectRegistry &registry) {
   enzyme::registerCoreDialectAutodiffInterfaces(registry);
   registerInterfaces(registry);
   registerMemoryInterfaces(registry);
+  registerControlFlowInterfaces(registry);
   static bool registered = [] {
     PassRegistration<MergeBlocksPass>();
     PassRegistration<ConvertEnzymeCallsPass>();
+    registerLoweringPasses();
     enzyme::registerenzymePasses();
     return true;
   }();
@@ -227,7 +232,8 @@ void M::Autodiff::loadDialects(MLIRContext *ctx) {
 void M::Autodiff::addPasses(OpPassManager &pm) {
   pm.addPass(std::make_unique<ConvertEnzymeCallsPass>());
   enzyme::DifferentiatePassOptions options;
-  options.postpasses = "mojo-ad-merge-blocks,remove-unnecessary-enzyme-ops";
+  options.postpasses = "mojo-ad-merge-blocks,remove-unnecessary-enzyme-ops,"
+                       "mojo-lower-enzyme-ops";
   pm.addPass(enzyme::createDifferentiatePass(options));
   pm.addPass(std::make_unique<SyncSymbolsPass>());
 }

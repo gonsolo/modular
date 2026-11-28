@@ -42,3 +42,9 @@ def : MLIRDerivative<"POP", "SIMDInsertElementOp", (Op $vector, $value, $positio
                     [(PopInsertElement (DiffeRet), (PopZero $value), $position),
                      (PopExtractElement (DiffeRet), $position),
                      (AssertingInactiveArg)]>;
+
+def PopSelect : PopInst<"SelectOp">;
+def : MLIRDerivative<"POP", "SelectOp", (Op $cond, $x, $y),
+                    [(AssertingInactiveArg),
+                     (PopSelect $cond, (DiffeRet), (PopZero $x)),
+                     (PopSelect $cond, (PopZero $x), (DiffeRet))]>;

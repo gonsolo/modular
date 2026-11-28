@@ -80,6 +80,17 @@ struct FloatOnlyActivity
   bool isArgInactive(Operation *op, size_t) const { return isInactive(op); }
 };
 
+struct SelectActivity
+    : public ActivityOpInterface::ExternalModel<SelectActivity,
+                                                POP::SelectOp> {
+  bool isInactive(Operation *op) const {
+    return !isFloat(op->getResult(0).getType());
+  }
+  bool isArgInactive(Operation *op, size_t idx) const {
+    return idx == 0 || isInactive(op);
+  }
+};
+
 struct FuncOpInterface
     : public AutoDiffFunctionInterface::ExternalModel<FuncOpInterface,
                                                       KGEN::FuncOp> {
@@ -122,5 +133,6 @@ void M::Autodiff::registerInterfaces(DialectRegistry &registry) {
     POP::DivOp::attachInterface<FloatOnlyActivity<POP::DivOp>>(*ctx);
     POP::NegOp::attachInterface<FloatOnlyActivity<POP::NegOp>>(*ctx);
     POP::FMAOp::attachInterface<FloatOnlyActivity<POP::FMAOp>>(*ctx);
+    POP::SelectOp::attachInterface<SelectActivity>(*ctx);
   });
 }
