@@ -165,6 +165,13 @@ struct ConvertEnzymeCallsPass
           call.emitError("too few arguments for the differentiated function");
           return signalPassFailure();
         }
+        // detach(x) at the call site makes the argument constant.
+        if (auto det = operands[next].getDefiningOp<enzyme::IgnoreDerivativesOp>()) {
+          inputs.push_back(det.getInput());
+          argAct.push_back(act(enzyme::Activity::enzyme_const));
+          ++next;
+          continue;
+        }
         inputs.push_back(operands[next++]);
         if (isa<KGEN::PointerType>(type)) {
           argAct.push_back(act(enzyme::Activity::enzyme_dup));
