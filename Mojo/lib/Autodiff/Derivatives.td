@@ -48,3 +48,15 @@ def : MLIRDerivative<"POP", "SelectOp", (Op $cond, $x, $y),
                     [(AssertingInactiveArg),
                      (PopSelect $cond, (DiffeRet), (PopZero $x)),
                      (PopSelect $cond, (PopZero $x), (DiffeRet))]>;
+
+def PopSimdSelect : PopInst<"SIMDSelectOp">;
+def : MLIRDerivative<"POP", "SIMDSelectOp", (Op $cond, $x, $y),
+                    [(AssertingInactiveArg),
+                     (PopSimdSelect $cond, (DiffeRet), (PopZero $x)),
+                     (PopSimdSelect $cond, (PopZero $x), (DiffeRet))]>;
+
+// Piecewise constant: zero derivative almost everywhere.
+def : InactiveOp<"POP", "FloorOp">;
+def : InactiveOp<"POP", "CeilOp">;
+def : InactiveOp<"POP", "TruncOp">;
+def : InactiveOp<"POP", "RoundOp">;
