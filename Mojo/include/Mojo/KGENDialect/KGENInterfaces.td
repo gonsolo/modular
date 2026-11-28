@@ -204,7 +204,13 @@ def FuncInterface : OpInterface<"FuncInterface"> {
       return TypeAttr::get($_op.getFunctionType());
     }
     void setFunctionTypeAttr(TypeAttr type) {
-      llvm_unreachable("can't opaquely set the function type");
+      // Keeps effects and metadata; new arguments get the default convention.
+      auto sig = $_op.getFuncTypeGenerator().getBody();
+      auto values = ::llvm::cast<FunctionType>(type.getValue());
+      $_op->setAttr("funcTypeGenerator",
+                    TypeAttr::get(FuncTypeGeneratorType::get(
+                        $_op.getFuncTypeGenerator().getInputParamTypes(),
+                        values, {}, sig.getFnEffects(), sig.getMetadata())));
     }
   }];
 
