@@ -329,4 +329,8 @@ void M::Autodiff::registerMemoryInterfaces(DialectRegistry &registry) {
     POP::ArrayGetOp::attachInterface<PointerIdentityReverse<POP::ArrayGetOp>>(
         *ctx);
   });
+  registry.addExtension(+[](MLIRContext *ctx, KGEN::KGENDialect *) {
+    KGEN::StructGEPOp::attachInterface<PointerIdentityReverse<KGEN::StructGEPOp>>(
+        *ctx);
+  });
 }

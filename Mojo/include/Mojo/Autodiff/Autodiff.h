@@ -24,6 +24,7 @@ void loadDialects(mlir::MLIRContext *ctx);
 void registerInterfaces(mlir::DialectRegistry &registry);
 void registerMemoryInterfaces(mlir::DialectRegistry &registry);
 void registerControlFlowInterfaces(mlir::DialectRegistry &registry);
+void registerStructInterfaces(mlir::DialectRegistry &registry);
 void registerLoweringPasses();
 
 /// Rewrites every hlcf.loop in `fn` so it leaves through one final decision.

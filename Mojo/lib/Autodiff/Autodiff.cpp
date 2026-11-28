@@ -283,6 +283,7 @@ void M::Autodiff::registerDialects(DialectRegistry &registry) {
   registerInterfaces(registry);
   registerMemoryInterfaces(registry);
   registerControlFlowInterfaces(registry);
+  registerStructInterfaces(registry);
   static bool registered = [] {
     PassRegistration<MergeBlocksPass>();
     PassRegistration<ConvertEnzymeCallsPass>();
