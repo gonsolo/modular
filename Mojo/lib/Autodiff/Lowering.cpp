@@ -15,7 +15,11 @@
 #include "Mojo/KGENDialect/KGENOps.h"
 #include "Mojo/KGENDialect/KGENTypes.h"
 #include "Mojo/POPDialect/POPOps.h"
+#include "Support/MDialect/MAttrs.h"
 #include "mlir/Dialect/Index/IR/IndexOps.h"
+#include "mlir/Dialect/LLVMIR/LLVMDialect.h"
+
+#include <cstdlib>
 #include "mlir/Interfaces/FunctionInterfaces.h"
 #include "mlir/Pass/Pass.h"
 #include "mlir/Pass/PassRegistry.h"
@@ -49,6 +53,54 @@ Value callC(OpBuilder &b, Location loc, StringRef name, Type result,
   return result ? call->getResult(0) : Value();
 }
 
+/// GPU threads have no heap: a cache is a per-thread array of
+/// MOJO_AD_GPU_CACHE (default 256) elements; pushing past it traps.
+void lowerFixedCache(enzyme::InitOp init, OpBuilder &b, Type t) {
+  Location loc = init.getLoc();
+  uint64_t cap = 256;
+  if (const char *env = std::getenv("MOJO_AD_GPU_CACHE"))
+    cap = std::strtoull(env, nullptr, 10);
+  Type idx = KGEN::SIMDType::get(b.getContext(), 1,
+                                 KGEN::KGENDType(KGEN::KGENDType::index));
+  Value buf = POP::StackAllocationOp::create(b, loc, KGEN::PointerType::get(t),
+                                             cap, TypedAttr(), false);
+  Value sizeSlot = stackSlot(b, loc, idx);
+  POP::StoreOp::create(b, loc, indexConst(b, loc, 0), sizeSlot);
+  for (Operation *user : llvm::make_early_inc_range(init->getUsers())) {
+    Location uloc = user->getLoc();
+    OpBuilder ub(user);
+    Value size = POP::LoadOp::create(ub, uloc, sizeSlot);
+    if (auto push = dyn_cast<enzyme::PushOp>(user)) {
+      Value full = POP::CmpOp::create(ub, uloc, KGEN::CmpPredicate::GE, size,
+                                      indexConst(ub, uloc, cap));
+      auto check = HLCF::IfOp::create(ub, uloc, TypeRange{}, full);
+      for (Region *r : {&check.getThenRegion(), &check.getElseRegion()})
+        r->push_back(new Block());
+      OpBuilder tb = OpBuilder::atBlockEnd(&check.getThenRegion().front());
+      LLVM::Trap::create(tb, uloc);
+      HLCF::YieldOp::create(tb, uloc);
+      OpBuilder eb = OpBuilder::atBlockEnd(&check.getElseRegion().front());
+      HLCF::YieldOp::create(eb, uloc);
+      POP::StoreOp::create(ub, uloc, push.getValue(),
+                           POP::OffsetOp::create(ub, uloc, buf,
+                                                 toBuiltin(ub, uloc, size)));
+      POP::StoreOp::create(
+          ub, uloc, POP::AddOp::create(ub, uloc, size, indexConst(ub, uloc, 1)),
+          sizeSlot);
+    } else if (auto pop = dyn_cast<enzyme::PopOp>(user)) {
+      Value prev = POP::SubOp::create(ub, uloc, size, indexConst(ub, uloc, 1));
+      POP::StoreOp::create(ub, uloc, prev, sizeSlot);
+      pop.replaceAllUsesWith(
+          POP::LoadOp::create(ub, uloc,
+                              POP::OffsetOp::create(ub, uloc, buf,
+                                                    toBuiltin(ub, uloc, prev)))
+              .getResult());
+    }
+    user->erase();
+  }
+  init->erase();
+}
+
 struct LowerEnzymeOpsPass
     : public PassWrapper<LowerEnzymeOpsPass,
                          InterfacePass<FunctionOpInterface>> {
@@ -57,6 +109,8 @@ struct LowerEnzymeOpsPass
 
   void runOnOperation() override {
     FunctionOpInterface fn = getOperation();
+    auto target = M::lookupTargetInfo(fn);
+    bool gpu = target && (target.isGPU() || target.getTriple().isSPIRV());
     Block &entry = fn.getFunctionBody().front();
     Operation *ret = entry.getTerminator();
     SmallVector<enzyme::InitOp> inits;
@@ -96,6 +150,10 @@ struct LowerEnzymeOpsPass
       Type idx = KGEN::SIMDType::get(b.getContext(), 1,
                                      KGEN::KGENDType(KGEN::KGENDType::index));
       Type raw = KGEN::PointerType::get(b.getNoneType());
+      if (gpu) {
+        lowerFixedCache(init, b, t);
+        continue;
+      }
       Value bufSlot = stackSlot(b, loc, ptrT);
       Value sizeSlot = stackSlot(b, loc, idx);
       Value capSlot = stackSlot(b, loc, idx);
