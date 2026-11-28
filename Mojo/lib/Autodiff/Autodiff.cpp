@@ -39,6 +39,54 @@ bool isFloat(Type type) {
   return dtype && dtype->isFloat();
 }
 
+/// A function value is a non-capturing closure or, as a parameter, a constant.
+FlatSymbolRefAttr functionSymbol(Value v) {
+  Operation *def = v.getDefiningOp();
+  Attribute callee;
+  if (auto closure = dyn_cast_if_present<KGEN::CreateClosureOp>(def)) {
+    if (closure.getCaptures().empty())
+      callee = closure.getCallee();
+  } else if (auto cst = dyn_cast_if_present<KGEN::ParamConstantOp>(def)) {
+    callee = cst.getValue();
+  }
+  auto sym = dyn_cast_if_present<KGEN::SymbolConstantAttr>(callee);
+  return sym ? cast<FlatSymbolRefAttr>(sym.getSymbol()) : FlatSymbolRefAttr();
+}
+
+void eraseIfDead(Value v) {
+  if (Operation *def = v.getDefiningOp())
+    if (def->use_empty())
+      def->erase();
+}
+
+/// with_vjp(f, vjp, args...) -> kgen.call @f(args) {mojo.vjp = @vjp}.
+LogicalResult convertWithVjp(ModuleOp module, SymbolTable &symbols) {
+  SmallVector<POP::ExternalCallOp> calls;
+  module.walk([&](POP::ExternalCallOp call) {
+    if (cast<StringAttr>(call.getFuncAttr()).getValue() == "__enzyme_with_vjp")
+      calls.push_back(call);
+  });
+  for (POP::ExternalCallOp call : calls) {
+    auto operands = call.getOperands();
+    FlatSymbolRefAttr f = functionSymbol(operands[0]);
+    FlatSymbolRefAttr vjp = functionSymbol(operands[1]);
+    auto fn = f ? symbols.lookup<KGEN::FuncOp>(f.getValue()) : nullptr;
+    if (!fn || !vjp)
+      return call.emitError("with_vjp needs two non-capturing functions");
+    OpBuilder b(call);
+    auto newCall = KGEN::CallOp::create(b, call.getLoc(),
+                                        KGEN::SymbolConstantAttr::get(fn),
+                                        operands.drop_front(2));
+    newCall->setAttr("mojo.vjp", vjp);
+    call.replaceAllUsesWith(newCall.getResults());
+    Value fv = operands[0], vv = operands[1];
+    call.erase();
+    eraseIfDead(fv);
+    eraseIfDead(vv);
+  }
+  return success();
+}
+
 /// Enzyme-MLIR cannot yet reverse a call whose callee touches memory (it lacks
 /// the overwritten-arguments analysis), so inline the callees.
 LogicalResult inlineCallees(KGEN::FuncOp fn, SymbolTable &symbols) {
@@ -47,7 +95,8 @@ LogicalResult inlineCallees(KGEN::FuncOp fn, SymbolTable &symbols) {
     fn.walk([&](KGEN::CallOp call) {
       auto callee = symbols.lookup<KGEN::FuncOp>(
           call.getCalleeSymbol().getValue());
-      if (callee && !callee.isExternal() && callee != fn)
+      if (callee && !callee.isExternal() && callee != fn &&
+          !call->hasAttr("mojo.vjp"))
         calls.push_back(call);
     });
     if (calls.empty())
@@ -82,6 +131,8 @@ struct ConvertEnzymeCallsPass
     auto act = [&](enzyme::Activity a) {
       return enzyme::ActivityAttr::get(ctx, a);
     };
+    if (failed(convertWithVjp(module, symbols)))
+      return signalPassFailure();
     SmallVector<POP::ExternalCallOp> calls;
     module.walk([&](POP::ExternalCallOp call) {
       if (cast<StringAttr>(call.getFuncAttr()).getValue().starts_with(
@@ -90,14 +141,12 @@ struct ConvertEnzymeCallsPass
     });
     for (POP::ExternalCallOp call : calls) {
       auto operands = call.getOperands();
-      auto closure =
-          operands.front().getDefiningOp<KGEN::CreateClosureOp>();
-      if (!closure || !closure.getCaptures().empty()) {
+      FlatSymbolRefAttr sym = functionSymbol(operands.front());
+      if (!sym) {
         call.emitError("first argument must be a non-capturing function");
         return signalPassFailure();
       }
-      auto sym = cast<FlatSymbolRefAttr>(
-          cast<KGEN::SymbolConstantAttr>(closure.getCallee()).getSymbol());
+      Value fnValue = operands.front();
       auto fn = symbols.lookup<FunctionOpInterface>(sym.getValue());
       if (auto kfn = dyn_cast<KGEN::FuncOp>(fn.getOperation()))
         if (failed(inlineCallees(kfn, symbols)) ||
@@ -140,8 +189,7 @@ struct ConvertEnzymeCallsPass
           b.getArrayAttr(argAct), b.getArrayAttr(retAct));
       call.replaceAllUsesWith(ad.getResults());
       call.erase();
-      if (closure.use_empty())
-        closure.erase();
+      eraseIfDead(fnValue);
     }
   }
 };
@@ -199,6 +247,11 @@ struct SyncSymbolsPass
           if (!table.lookup(name))
             table.insert(&op);
     }
+    // detach() is the identity outside derivatives.
+    module.walk([](enzyme::IgnoreDerivativesOp op) {
+      op.replaceAllUsesWith(op.getInput());
+      op->erase();
+    });
     if (std::getenv("MOJO_AD_DUMP"))
       module.print(llvm::errs());
     markAllAnalysesPreserved();

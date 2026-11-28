@@ -23,7 +23,11 @@ using namespace mlir::enzyme;
 namespace KGEN = M::KGEN;
 namespace POP = M::KGEN::POP;
 
+namespace edetail = mlir::enzyme::detail;
+
 namespace {
+
+constexpr llvm::StringLiteral kVjpAttr = "mojo.vjp";
 
 /// Pointers and arrays of pointers: the shadow is memory of the same shape.
 template <typename T>
@@ -225,6 +229,75 @@ struct CallOpInterfaceModel
   }
 };
 
+/// A call made through std.autodiff.with_vjp carries `mojo.vjp`: its adjoint
+/// is a call of that function on (args, shadows, dret); other calls use
+/// Enzyme's generic rule.
+struct CallOpReverse
+    : public ReverseAutoDiffOpInterface::ExternalModel<CallOpReverse,
+                                                       KGEN::CallOp> {
+  LogicalResult createReverseModeAdjoint(Operation *op, OpBuilder &b,
+                                         MGradientUtilsReverse *gutils,
+                                         SmallVector<Value> caches) const {
+    auto vjp = op->getAttrOfType<FlatSymbolRefAttr>(kVjpAttr);
+    if (!vjp)
+      return edetail::callReverseHandler(op, b, gutils, caches);
+    auto fn = SymbolTable::lookupNearestSymbolFrom<KGEN::FuncOp>(op, vjp);
+    if (!fn)
+      return op->emitError("missing vjp function ") << vjp;
+    SmallVector<Value> args;
+    unsigned c = 0;
+    Value activeFloat;
+    for (Value operand : op->getOperands()) {
+      args.push_back(gutils->popCache(caches[c++], b));
+      auto iface = dyn_cast<AutoDiffTypeInterface>(operand.getType());
+      if (iface && iface.isMutable())
+        args.push_back(gutils->popCache(caches[c++], b));
+      else if (!activeFloat && iface && !gutils->isConstantValue(operand))
+        activeFloat = operand;
+    }
+    for (Value res : op->getResults())
+      if (auto iface = dyn_cast<AutoDiffTypeInterface>(res.getType()))
+        if (!iface.isMutable())
+          args.push_back(gutils->isConstantValue(res)
+                             ? iface.createNullValue(b, op->getLoc())
+                             : gutils->diffe(res, b));
+    if (args.size() != fn.getNumArguments())
+      return op->emitError("vjp ") << vjp << " takes "
+                                   << fn.getNumArguments() << " arguments, "
+                                   << "the call provides " << args.size();
+    auto call = KGEN::CallOp::create(b, op->getLoc(),
+                                     KGEN::SymbolConstantAttr::get(fn), args);
+    if (activeFloat && call->getNumResults() == 1)
+      gutils->addToDiffe(activeFloat, call->getResult(0), b);
+    for (Value res : op->getResults())
+      if (isa<AutoDiffTypeInterface>(res.getType()) &&
+          !gutils->isConstantValue(res) &&
+          !cast<AutoDiffTypeInterface>(res.getType()).isMutable())
+        gutils->zeroDiffe(res, b);
+    return success();
+  }
+  SmallVector<Value> cacheValues(Operation *op,
+                                 MGradientUtilsReverse *gutils) const {
+    if (!op->hasAttr(kVjpAttr))
+      return edetail::callCacheValues(op, gutils);
+    OpBuilder cb(gutils->getNewFromOriginal(op));
+    SmallVector<Value> caches;
+    for (Value operand : op->getOperands()) {
+      caches.push_back(
+          gutils->initAndPushCache(gutils->getNewFromOriginal(operand), cb));
+      auto iface = dyn_cast<AutoDiffTypeInterface>(operand.getType());
+      if (iface && iface.isMutable())
+        caches.push_back(gutils->initAndPushCache(
+            shadowOf(op, gutils, operand, cb), cb));
+    }
+    return caches;
+  }
+  LogicalResult createShadowValues(Operation *, OpBuilder &,
+                                   MGradientUtilsReverse *) const {
+    return success();
+  }
+};
+
 } // namespace
 
 void M::Autodiff::registerMemoryInterfaces(DialectRegistry &registry) {
@@ -233,7 +306,8 @@ void M::Autodiff::registerMemoryInterfaces(DialectRegistry &registry) {
         *ctx);
     KGEN::CallOp::attachInterface<CallArgAttrsModel>(*ctx);
     KGEN::CallOp::attachInterface<CallOpInterfaceModel>(*ctx);
-    registerAutoDiffUsingCallInterface<KGEN::CallOp>(*ctx);
+    KGEN::CallOp::attachInterface<AutoDiffCallFwd<KGEN::CallOp>>(*ctx);
+    KGEN::CallOp::attachInterface<CallOpReverse>(*ctx);
   });
   registry.addExtension(+[](MLIRContext *ctx, POP::POPDialect *) {
     POP::ArrayType::attachInterface<MutableTypeInterface<POP::ArrayType>>(*ctx);
