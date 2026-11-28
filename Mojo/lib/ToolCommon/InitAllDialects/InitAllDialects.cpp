@@ -23,6 +23,7 @@
 #include "Mojo/KGENDialect/KGENDialect.h"
 #include "Mojo/KGENDialect/KGENInterfaces.h"
 #include "Mojo/KGENDialect/KGENOps.h"
+#include "Mojo/Autodiff/Autodiff.h"
 #include "Mojo/LITDialect/LITDialect.h"
 #include "Mojo/POPDialect/POPDialect.h"
 #include "Support/DebugInfoDialect/IR/DebugInfoDialect.h"
@@ -302,6 +303,7 @@ void M::registerAllKGENDialects(mlir::DialectRegistry &registry) {
       .addExtensions<InterpreterDialectExtension,
                      ParameterPrettyFormatExtension, KGENDialectExtension>();
   mlir::LLVM::registerInlinerInterface(registry);
+  M::Autodiff::registerDialects(registry);
 
   // Dialects contributed by whichever backend plugins this build links.
   KGEN::TargetTraitsRegistry::get().registerAllDialects(registry);
@@ -324,6 +326,8 @@ void M::preloadAllKGENDialects(MLIRContext *ctx) {
       mlir::ub::UBDialect
       // clang-format on
       >();
+
+  M::Autodiff::loadDialects(ctx);
 
   // Dialects contributed by whichever backend plugins this build links.
   KGEN::TargetTraitsRegistry::get().loadAllDialects(ctx);

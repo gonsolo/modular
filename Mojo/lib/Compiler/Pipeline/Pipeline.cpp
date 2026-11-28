@@ -11,6 +11,7 @@
 // limitations under the License.
 //===----------------------------------------------------------------------===//
 
+#include "Mojo/Autodiff/Autodiff.h"
 #include "Pipeline.h"
 #include "Mojo/KGENDialect/KGENOps.h"
 #include "Mojo/ToolCommon/KGENPasses.h"
@@ -270,6 +271,7 @@ void KGEN::buildLateOptPipeline(mlir::PassManager &pm,
   pm.addNestedPass<FuncOp>(createLowerLoops());
   // Lower async functions and closures as late as possible.
   pm.addPass(createLowerClosures());
+  M::Autodiff::addPasses(pm);
   pm.addPass(createLowerAsyncFunctions());
   if (options.optimizationLevel >= 2)
     pm.addPass(createDeadArgumentElimination());

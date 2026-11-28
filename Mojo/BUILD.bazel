@@ -1270,11 +1270,42 @@ modular_cc_library(
     ],
 )
 
+gentbl_cc_library(
+    name = "AutodiffDerivativesIncGen",
+    strip_include_prefix = "lib",
+    tbl_outs = [(
+        ["-gen-mlir-derivatives"],
+        "lib/Autodiff/Derivatives.inc",
+    )],
+    tblgen = "@enzyme//:enzyme-tblgen",
+    td_file = "lib/Autodiff/Derivatives.td",
+    deps = ["@enzyme//:ImplementationsCommonTdFiles"],
+)
+
+modular_cc_library(
+    name = "Autodiff",
+    srcs = glob(["lib/Autodiff/*.cpp"]),
+    hdrs = glob(["include/Mojo/Autodiff/*.h"]),
+    deps = [
+        ":AutodiffDerivativesIncGen",
+        ":HLCFDialect",
+        ":TransformUtils",
+        ":KGENDialect",
+        ":POPDialect",
+        "@enzyme//:EnzymeMLIR",
+        "@llvm-project//mlir:ArithDialect",
+        "@llvm-project//mlir:ControlFlowDialect",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:Pass",
+    ],
+)
+
 modular_cc_library(
     name = "Pipeline",
     srcs = glob(["lib/Compiler/Pipeline/*.cpp"]),
     hdrs = glob(["lib/Compiler/Pipeline/*.h"]),
     deps = [
+        ":Autodiff",
         ":Compiler.headers",
         ":Elaborator",
         ":KGENPassesIncGen",
@@ -1523,6 +1554,7 @@ modular_cc_library(
         "//Mojo:plugin_consumers",
     ],
     deps = [
+        ":Autodiff",
         ":CODialect",
         ":DepGraphDialect",
         ":ExecutionEngine",
