@@ -60,6 +60,37 @@ void eraseIfDead(Value v) {
       def->erase();
 }
 
+/// register_vjp(vjp) inside f: every call of this instance of f gets
+/// {mojo.vjp = @vjp}. The marker is found after elaboration, so generic
+/// functions get the vjp instantiated with their own parameters.
+LogicalResult convertRegisteredVjps(ModuleOp module) {
+  SmallVector<POP::ExternalCallOp> marks;
+  module.walk([&](POP::ExternalCallOp call) {
+    if (cast<StringAttr>(call.getFuncAttr()).getValue() ==
+        "__enzyme_register_vjp")
+      marks.push_back(call);
+  });
+  if (marks.empty())
+    return success();
+  DenseMap<StringAttr, FlatSymbolRefAttr> vjps;
+  for (POP::ExternalCallOp mark : marks) {
+    auto fn = mark->getParentOfType<KGEN::FuncOp>();
+    FlatSymbolRefAttr vjp = functionSymbol(mark.getOperands().front());
+    if (!fn || !vjp)
+      return mark.emitError("register_vjp needs a non-capturing function");
+    vjps[fn.getSymNameAttr()] = vjp;
+    Value v = mark.getOperands().front();
+    mark.erase();
+    eraseIfDead(v);
+  }
+  module.walk([&](KGEN::CallOp call) {
+    auto it = vjps.find(call.getCalleeSymbol().getAttr());
+    if (it != vjps.end() && !call->hasAttr("mojo.vjp"))
+      call->setAttr("mojo.vjp", it->second);
+  });
+  return success();
+}
+
 /// with_vjp(f, vjp, args...) -> kgen.call @f(args) {mojo.vjp = @vjp}.
 LogicalResult convertWithVjp(ModuleOp module, SymbolTable &symbols) {
   SmallVector<POP::ExternalCallOp> calls;
@@ -132,7 +163,8 @@ struct ConvertEnzymeCallsPass
     auto act = [&](enzyme::Activity a) {
       return enzyme::ActivityAttr::get(ctx, a);
     };
-    if (failed(convertWithVjp(module, symbols)))
+    if (failed(convertWithVjp(module, symbols)) ||
+        failed(convertRegisteredVjps(module)))
       return signalPassFailure();
     auto target = M::lookupTargetInfo(module);
     bool gpu = target && (target.isGPU() || target.getTriple().isSPIRV());

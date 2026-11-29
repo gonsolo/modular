@@ -108,3 +108,21 @@ def with_vjp[
     return __mlir_op.`pop.external_call`[
         func=_get_kgen_string["__enzyme_with_vjp"](), _type=return_type
     ](f, vjp, loaded)
+
+
+@always_inline
+def register_vjp[G: TrivialRegisterPassable, //, vjp: G]():
+    """Makes `vjp` the derivative of the enclosing function under `autodiff`.
+
+    Call it first in a `@no_inline` function; `vjp` takes the function's
+    arguments, each pointer followed by its shadow, then the gradient of the
+    result. Give `vjp` the same parameters as the function, so every
+    instantiation gets its own.
+
+    Parameters:
+        G: The type of `vjp`.
+        vjp: The vector-Jacobian product.
+    """
+    __mlir_op.`pop.external_call`[
+        func=_get_kgen_string["__enzyme_register_vjp"](), _type=None
+    ](vjp)
