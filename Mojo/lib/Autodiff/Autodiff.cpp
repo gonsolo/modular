@@ -148,6 +148,18 @@ LogicalResult inlineCallees(KGEN::FuncOp fn, SymbolTable &symbols) {
   return fn.emitError("call nesting too deep to inline for differentiation");
 }
 
+/// Floats and structs of floats are their own tangent type: they are active,
+/// and their gradient comes back as a value of the same type.
+bool isDifferentiable(Type type) {
+  if (isFloat(type))
+    return true;
+  auto st = dyn_cast<KGEN::StructType>(type);
+  if (!st)
+    return false;
+  auto fields = st.getElementTypes();
+  return fields && !fields->empty() && llvm::all_of(*fields, isDifferentiable);
+}
+
 /// `pop.external_call @__enzyme_autodiff*(closure, args...)` -> enzyme.autodiff.
 /// Pointers are duplicated (next operand is the shadow), floats active, the
 /// rest constant; a float result is seeded with 1.
@@ -208,7 +220,7 @@ struct ConvertEnzymeCallsPass
         if (isa<KGEN::PointerType>(type)) {
           argAct.push_back(act(enzyme::Activity::enzyme_dup));
           inputs.push_back(operands[next++]);
-        } else if (isFloat(type)) {
+        } else if (isDifferentiable(type)) {
           argAct.push_back(act(enzyme::Activity::enzyme_active));
         } else {
           argAct.push_back(act(enzyme::Activity::enzyme_const));
