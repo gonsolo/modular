@@ -1,7 +1,7 @@
 //===- Lowering.cpp - Enzyme gradient slots and caches in Mojo memory -----===//
 //
 // What remove-unnecessary-enzyme-ops leaves (inside HLCF regions) becomes POP
-// memory: a gradient slot is a stack slot, a cache a malloc'd stack that
+// memory: a gradient slot is a stack slot, a cache a heap stack that
 // doubles when full and is freed before the derivative returns.
 //
 //===----------------------------------------------------------------------===//
@@ -47,10 +47,11 @@ Value stackSlot(OpBuilder &b, Location loc, Type elem) {
                                         /*markedLifetimes=*/false);
 }
 
-Value callC(OpBuilder &b, Location loc, StringRef name, Type result,
-            ValueRange args) {
-  auto call = POP::ExternalCallOp::create(b, loc, result, name, args);
-  return result ? call->getResult(0) : Value();
+/// Heap memory through POP, so no libc declaration clashes with the module's.
+Value alloc(OpBuilder &b, Location loc, Type ptrT, Value bytes) {
+  Value align = toBuiltin(b, loc, indexConst(b, loc, 16));
+  return POP::AlignedAllocOp::create(b, loc, ptrT,
+                                     ValueRange{align, toBuiltin(b, loc, bytes)});
 }
 
 /// GPU threads have no heap: a cache is a per-thread array of
@@ -149,7 +150,6 @@ struct LowerEnzymeOpsPass
       Type ptrT = KGEN::PointerType::get(t);
       Type idx = KGEN::SIMDType::get(b.getContext(), 1,
                                      KGEN::KGENDType(KGEN::KGENDType::index));
-      Type raw = KGEN::PointerType::get(b.getNoneType());
       if (gpu) {
         lowerFixedCache(init, b, t);
         continue;
@@ -158,8 +158,7 @@ struct LowerEnzymeOpsPass
       Value sizeSlot = stackSlot(b, loc, idx);
       Value capSlot = stackSlot(b, loc, idx);
       Value initialBytes = indexConst(b, loc, 1024);
-      Value base = POP::PointerBitcastOp::create(
-          b, loc, ptrT, callC(b, loc, "malloc", raw, {initialBytes}));
+      Value base = alloc(b, loc, ptrT, initialBytes);
       // pop.offset scales by the element size; measure it once.
       Value one = toBuiltin(b, loc, indexConst(b, loc, 1));
       Value bytes = index::SubOp::create(
@@ -189,12 +188,12 @@ struct LowerEnzymeOpsPass
           {
             OpBuilder gb = OpBuilder::atBlockEnd(&grow.getThenRegion().front());
             Value doubled = POP::AddOp::create(gb, uloc, cap, cap);
-            Value old = POP::PointerBitcastOp::create(
-                gb, uloc, raw, POP::LoadOp::create(gb, uloc, bufSlot));
-            Value fresh = callC(gb, uloc, "realloc", raw, {old, doubled});
-            POP::StoreOp::create(
-                gb, uloc, POP::PointerBitcastOp::create(gb, uloc, ptrT, fresh),
-                bufSlot);
+            Value old = POP::LoadOp::create(gb, uloc, bufSlot);
+            Value fresh = alloc(gb, uloc, ptrT, doubled);
+            POP::MemcpyOp::create(gb, uloc, fresh, old, toBuiltin(gb, uloc, cap),
+                                  gb.getBoolAttr(false));
+            POP::AlignedFreeOp::create(gb, uloc, old);
+            POP::StoreOp::create(gb, uloc, fresh, bufSlot);
             POP::StoreOp::create(gb, uloc, doubled, capSlot);
             HLCF::YieldOp::create(gb, uloc);
             OpBuilder eb = OpBuilder::atBlockEnd(&grow.getElseRegion().front());
@@ -221,9 +220,7 @@ struct LowerEnzymeOpsPass
       }
       init->erase();
       OpBuilder fb(ret);
-      callC(fb, loc, "free", Type(),
-            {POP::PointerBitcastOp::create(
-                fb, loc, raw, POP::LoadOp::create(fb, loc, bufSlot))});
+      POP::AlignedFreeOp::create(fb, loc, POP::LoadOp::create(fb, loc, bufSlot));
     }
   }
 };
