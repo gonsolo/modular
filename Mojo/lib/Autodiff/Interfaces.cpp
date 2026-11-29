@@ -9,6 +9,7 @@
 #include "Interfaces/GradientUtilsReverse.h"
 #include "Mojo/HLCFDialect/HLCFDialect.h"
 #include "Mojo/HLCFDialect/HLCFOps.h"
+#include "Mojo/Interpreter/InterpreterAttrs.h"
 #include "Mojo/KGENDialect/KGENAttrs.h"
 #include "Mojo/KGENDialect/KGENDialect.h"
 #include "Mojo/KGENDialect/KGENOps.h"
@@ -41,8 +42,9 @@ struct SIMDTypeInterface
     return KGEN::SIMDAttr::getZeroValue(cast<KGEN::SIMDType>(self));
   }
   Value createNullValue(Type self, OpBuilder &b, Location loc) const {
-    return KGEN::ParamConstantOp::create(b, loc,
-                                         cast<TypedAttr>(createNullAttr(self)));
+    if (auto zero = dyn_cast_if_present<TypedAttr>(createNullAttr(self)))
+      return KGEN::ParamConstantOp::create(b, loc, zero);
+    return KGEN::ParamConstantOp::create(b, loc, M::UninitMemAttr::get(self));
   }
   Value createAddOp(Type, OpBuilder &b, Location loc, Value x, Value y) const {
     return POP::AddOp::create(b, loc, x, y);
@@ -78,6 +80,46 @@ struct FloatOnlyActivity
     return !isFloat(op->getResult(0).getType());
   }
   bool isArgInactive(Operation *op, size_t) const { return isInactive(op); }
+};
+
+/// Inactive unless the result is a float; operand `skip` (a condition or an
+/// index) and non-float operands never carry a gradient.
+template <typename OpTy, int skip>
+struct FloatDataActivity
+    : public ActivityOpInterface::ExternalModel<FloatDataActivity<OpTy, skip>,
+                                                OpTy> {
+  bool isInactive(Operation *op) const {
+    return !isFloat(op->getResult(0).getType());
+  }
+  bool isArgInactive(Operation *op, size_t idx) const {
+    return int(idx) == skip || isInactive(op) ||
+           !isFloat(op->getOperand(idx).getType());
+  }
+};
+
+/// Float-to-float casts pass the gradient back through the reverse cast.
+struct CastReverse
+    : public ReverseAutoDiffOpInterface::ExternalModel<CastReverse, POP::CastOp> {
+  LogicalResult createReverseModeAdjoint(Operation *op, OpBuilder &b,
+                                         MGradientUtilsReverse *gutils,
+                                         SmallVector<Value>) const {
+    Value res = op->getResult(0);
+    if (gutils->isConstantValue(res))
+      return success();
+    Value g = gutils->diffe(res, b);
+    gutils->zeroDiffe(res, b);
+    Value in = op->getOperand(0);
+    if (isFloat(in.getType()) && !gutils->isConstantValue(in))
+      gutils->addToDiffe(in, POP::CastOp::create(b, op->getLoc(), in.getType(), g), b);
+    return success();
+  }
+  SmallVector<Value> cacheValues(Operation *, MGradientUtilsReverse *) const {
+    return {};
+  }
+  LogicalResult createShadowValues(Operation *, OpBuilder &,
+                                   MGradientUtilsReverse *) const {
+    return success();
+  }
 };
 
 struct SelectActivity
@@ -257,6 +299,13 @@ void M::Autodiff::registerInterfaces(DialectRegistry &registry) {
     POP::NegOp::attachInterface<FloatOnlyActivity<POP::NegOp>>(*ctx);
     POP::FMAOp::attachInterface<FloatOnlyActivity<POP::FMAOp>>(*ctx);
     POP::SelectOp::attachInterface<SelectActivity>(*ctx);
+    POP::SIMDSelectOp::attachInterface<FloatDataActivity<POP::SIMDSelectOp, 0>>(*ctx);
+    POP::SIMDInsertElementOp::attachInterface<
+        FloatDataActivity<POP::SIMDInsertElementOp, 2>>(*ctx);
+    POP::SIMDExtractElementOp::attachInterface<
+        FloatDataActivity<POP::SIMDExtractElementOp, 1>>(*ctx);
+    POP::CastOp::attachInterface<FloatDataActivity<POP::CastOp, -1>>(*ctx);
+    POP::CastOp::attachInterface<CastReverse>(*ctx);
     POP::CallLLVMIntrinsicOp::attachInterface<
         FloatOnlyActivity<POP::CallLLVMIntrinsicOp>>(*ctx);
     POP::CallLLVMIntrinsicOp::attachInterface<IntrinsicReverse>(*ctx);

@@ -98,7 +98,14 @@ HLCF::IfOp createIf(OpBuilder &b, Location loc, TypeRange results, Value cond,
   return ifOp;
 }
 
+/// Values that carry a gradient: float SIMD values and structs, not bools,
+/// integers or pointers.
 bool isActiveFloat(Value v, MGradientUtilsReverse *gutils) {
+  if (auto simd = dyn_cast<KGEN::SIMDType>(v.getType())) {
+    auto dtype = simd.getResolvedDType();
+    if (!dtype || !dtype->isFloat())
+      return false;
+  }
   auto iface = dyn_cast<AutoDiffTypeInterface>(v.getType());
   return iface && !iface.isMutable() && !gutils->isConstantValue(v);
 }
