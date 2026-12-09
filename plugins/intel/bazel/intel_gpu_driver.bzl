@@ -24,7 +24,7 @@ _SOURCES = [
 ]
 
 _PATCHES = [
-    # (directory, patch in //bazel/public-patches)
+    # (directory, patch in patches/)
     ("igc", "igc-augmentation-binary-search.patch"),  # intel/intel-graphics-compiler#460
     ("igc", "igc-struct-return-value.patch"),  # intel/intel-graphics-compiler#463
     ("igc", "igc-struct-phi-variable.patch"),  # intel/intel-graphics-compiler#465
@@ -49,7 +49,7 @@ filegroup(
 def _intel_gpu_driver_impl(rctx):
     for directory, url, sha256, strip_prefix in _SOURCES:
         rctx.download_and_extract(url, output = "src/" + directory, sha256 = sha256, strip_prefix = strip_prefix)
-    patches = [("src/" + d, str(rctx.path(Label("//bazel/public-patches:" + p)))) for d, p in _PATCHES]
+    patches = [("src/" + d, str(rctx.path(Label("//plugins/intel/bazel:patches/" + p)))) for d, p in _PATCHES]
 
     # opencl-clang patches clang (OpenCL 3.1 among others) with `git am`, which needs a git checkout; apply them here.
     # Its LLVM patch is left out: IGC applies the same fix to its own copy of LLVM.
@@ -59,7 +59,7 @@ def _intel_gpu_driver_impl(rctx):
         result = rctx.execute(["patch", "-d", directory, "-p1", "-i", patch])
         if result.return_code:
             fail("intel_gpu_driver: {} does not apply:\n{}{}".format(patch, result.stdout, result.stderr))
-    script = rctx.path(Label("//bazel/public-patches:intel_gpu_driver_build.sh"))
+    script = rctx.path(Label("//plugins/intel/bazel:intel_gpu_driver_build.sh"))
     install = str(rctx.path("install"))
     result = rctx.execute(["bash", str(script), str(rctx.path("src")), install], timeout = 6 * 3600, quiet = False)
     if result.return_code:
