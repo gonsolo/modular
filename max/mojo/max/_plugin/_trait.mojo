@@ -13,13 +13,14 @@
 
 from std.bit import count_trailing_zeros
 from std.builtin.device_passable import DevicePassable
-from std.collections import OptionalReg
+from std.collections import Optional, OptionalReg
 from std.collections.string.string_span import _get_kgen_string
 from std.builtin.rebind import downcast
 from std.reflection import SourceLocation
 from std.utils.coord import Coord
 from std._gpu import lane_id
 from std._gpu.host.info import (
+    GPUInfo,
     no_gpu,
     TargetAccelerator,
     TargetAcceleratorCollection,
@@ -346,6 +347,10 @@ trait MaxPluginHooks:
     # ===-------------------------------------------------------------------===#
     # Device: Properties Hooks
     # ===-------------------------------------------------------------------===#
+
+    comptime gpu_info: Optional[GPUInfo] = None
+    """The device's `GPUInfo`, for a target outside `TARGETS`; `None` looks
+    it up there by the target's arch."""
 
     comptime warp_size: Int
     """The number of lanes in a warp on the target, which `WARP_SIZE` reads.

@@ -110,6 +110,7 @@ from max.gpu.host._driver_common import (
     _check_dim_in_range,
 )
 from max.gpu.host._driver_handles import _DeviceContextPtr
+from std._gpu.host.info import GPUInfo
 from max.gpu.host.info import default_accelerator, get_gpu_info
 from max.gpu.host.launch_config import (
     ExecutionConfig,
@@ -139,6 +140,14 @@ from max._driver.max_license.device_context_dispatch.host_buffer import (
 # The HAL backend loads its accelerator and CPU plugins from
 # `MODULAR_DRIVER_PLUGINS` once per process. This section holds the loaders and
 # the process-global handles they fill in; `DeviceContext.__init__` reads them.
+
+
+def _default_device_info[target: CompilationTarget]() -> GPUInfo:
+    comptime info = MaxPluginForTarget[target].gpu_info
+    comptime if info:
+        return materialize[info.value()]()
+    else:
+        return get_gpu_info[target._arch()]()
 
 
 def _driver_satisfies_api(driver_name: String, api: String) -> Bool:
@@ -604,7 +613,7 @@ struct DeviceContext[target: CompilationTarget = default_accelerator()](
     ```
     """
 
-    comptime default_device_info = get_gpu_info[Self.target._arch()]()
+    comptime default_device_info = _default_device_info[Self.target]()
     """`GPUInfo` object for the default accelerator."""
 
     comptime _PluginExecutionConfigType: ExecutionConfig = (
