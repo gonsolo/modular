@@ -13,7 +13,7 @@
 
 from std.bit import count_trailing_zeros
 from std.builtin.device_passable import DevicePassable
-from std.collections import OptionalReg
+from std.collections import Optional, OptionalReg
 from std.collections.string.string_span import _get_kgen_string
 from std.builtin.rebind import downcast
 from std.reflection import SourceLocation
@@ -347,6 +347,10 @@ trait MaxPluginHooks:
     # ===-------------------------------------------------------------------===#
     # Device: Properties Hooks
     # ===-------------------------------------------------------------------===#
+
+    comptime max_threads_per_block_metadata: Optional[StaticString] = None
+    """The `__llvm_metadata` key of a kernel's maximum block size, for a
+    target that `MAX_THREADS_PER_BLOCK_METADATA` doesn't know."""
 
     comptime warp_size: Int
     """The number of lanes in a warp on the target, which `WARP_SIZE` reads.
