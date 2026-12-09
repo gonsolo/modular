@@ -42,7 +42,8 @@ struct LevelZeroTargets(TargetAcceleratorCollection):
 
     @staticmethod
     def normalize_target_arch(target_arch0: StaticString) -> String:
-        return target_arch0.replace("intel:", "")
+        # "intel:xe2" names the vendor, "level_zero:xe2" the driver API.
+        return target_arch0.replace("intel:", "").replace("level_zero:", "")
 
     @staticmethod
     def supported_archs_message() -> String:
