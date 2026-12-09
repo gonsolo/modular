@@ -71,6 +71,10 @@ struct LevelZeroMaxPluginHooks[hooks_target: CompilationTarget](MaxPluginHooks):
     comptime gpu_info: Optional[GPUInfo] = IntelXe2.gpu_info
     comptime ExecutionConfigType = GPUExecutionConfiguration[]
     comptime extensions = LevelZeroHALExtensions
+    # A hint only; the SPIR-V lowering drops it.
+    comptime max_threads_per_block_metadata: Optional[
+        StaticString
+    ] = StaticString("kgen.spirv.max_work_group_size")
     comptime barrier_fn: OptionalReg[_BarrierPluginHookFnType] = _barrier
     comptime syncwarp_fn: OptionalReg[_SyncwarpPluginHookFnType] = _syncwarp
 
