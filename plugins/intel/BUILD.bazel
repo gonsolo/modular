@@ -4,6 +4,7 @@ load(
     "modular_cc_binary",
     "modular_cc_test",
     "mojo_library",
+    "mojo_test",
     "mojo_toolchain",
     "overlay_layer",
     "overlay_srcs",
@@ -146,3 +147,50 @@ toolchain(
     toolchain = ":xe2",
     toolchain_type = "@rules_mojo//:gpu_toolchain_type",
 )
+
+# Upstream's HAL suites against the Level Zero plugin. Build them with
+# --config=intel from intel.bazelrc.
+[
+    mojo_test(
+        name = src + ".test",
+        srcs = ["//MLRT/test/Driver/HAL:" + src],
+        main = "//MLRT/test/Driver/HAL:" + src,
+        tags = [
+            "gpu",
+            "manual",
+        ],
+        deps = [
+            ":max",
+            "@mojo//:std",
+            "@mojo//:test_utils",
+        ],
+    )
+    for src in [
+        "test_hal_driver.mojo",
+        "test_hal_ops.mojo",
+    ]
+]
+
+[
+    mojo_test(
+        name = src + ".test",
+        srcs = [
+            "//MLRT/test/Driver/HAL:" + src,
+            "//MLRT/test/Driver/HAL:ukl_test_support.mojo",
+        ],
+        main = "//MLRT/test/Driver/HAL:" + src,
+        tags = [
+            "gpu",
+            "manual",
+        ],
+        deps = [
+            ":max",
+            "//plugins/intel/layout",
+            "@mojo//:std",
+        ],
+    )
+    for src in [
+        "test_e2e_driver_ukl.mojo",
+        "test_gpt2_kernels_ukl.mojo",
+    ]
+]
