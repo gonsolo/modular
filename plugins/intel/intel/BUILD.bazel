@@ -1,0 +1,14 @@
+load("//bazel:api.bzl", "mojo_library")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(glob(["*.mojo"]))
+
+mojo_library(
+    name = "intel",
+    srcs = glob(["*.mojo"]),
+    deps = [
+        "//max:max_mojo",
+        "@mojo//:std",
+    ],
+)

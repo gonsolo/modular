@@ -1,0 +1,133 @@
+load(
+    "//bazel:api.bzl",
+    "modular_cc_binary",
+    "modular_cc_test",
+    "mojo_library",
+    "mojo_toolchain",
+    "overlay_layer",
+    "overlay_srcs",
+)
+
+package(default_visibility = ["//visibility:public"])
+
+modular_cc_binary(
+    name = "LevelZeroPlugin.so",
+    srcs = glob(
+        [
+            "driver/*.cpp",
+            "driver/*.h",
+        ],
+        allow_empty = False,
+    ),
+    linkopts = ["-ldl"],
+    linkshared = True,
+    linkstatic = False,
+    deps = [
+        "//SDK:HAL",
+        "//Target:Support",
+        "@dlpack",
+        "@level_zero_include//:ze_headers",
+        "@llvm-project//llvm:Support",
+        "@tl_expected",
+    ],
+)
+
+modular_cc_binary(
+    name = "IntelCompilerPlugin.so",
+    srcs = glob(
+        [
+            "compiler/*.cpp",
+            "compiler/*.h",
+        ],
+        allow_empty = False,
+    ),
+    # Shared with the compiler, so the plugin sees its LLVM and MLIR types.
+    dynamic_deps = [
+        "//Mojo:KGENPassCLOptions",
+        "//Support:Globals",
+        "//bazel/internal:MLIR",
+        "@llvm-project//llvm:LLVM",
+    ],
+    linkshared = True,
+    linkstatic = False,
+    deps = [
+        "//Mojo:HostBackend",
+        "//Mojo:KGENToLLVM",
+        "//Mojo:TargetLowering",
+        "//Mojo:TargetTraits",
+        "//Support:SymbolExport",
+        "@llvm-project//llvm:SPIRVCodeGen",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:LLVMDialect",
+        "@llvm-project//mlir:Pass",
+    ],
+)
+
+modular_cc_test(
+    name = "LevelZeroPluginTest",
+    size = "small",
+    data = [
+        ":LevelZeroPlugin.so",
+        "test/vec_add.spv",
+    ],
+    env = {
+        "MODULAR_DRIVER_PLUGINS": "$(location :LevelZeroPlugin.so)",
+        "MODULAR_DRIVER_TEST_KERNEL": "$(rootpath test/vec_add.spv)",
+        "MODULAR_DRIVER_TEST_KERNEL_FILE_TYPE": "spirv",
+        "MODULAR_DRIVER_TEST_KERNEL_FUNCTION": "vec_add",
+    },
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    deps = [
+        "//Target:DriverPluginTests",
+        "@tl_expected",
+    ],
+)
+
+# Overlay build of `max`: the Intel hooks join `max._plugin` and its targets
+# join `TARGETS`, until a target can be registered without an overlay.
+overlay_layer(
+    name = "max_intel_layer",
+    file_map = {
+        "overlay/_overlay.mojo": "max/_plugin/_overlay.mojo",
+        "//plugins/intel/intel:__init__.mojo": "max/_plugin/intel/__init__.mojo",
+        "//plugins/intel/intel:max_plugin.mojo": "max/_plugin/intel/max_plugin.mojo",
+        "//plugins/intel/intel:std_plugin.mojo": "max/_plugin/intel/std_plugin.mojo",
+        "//plugins/intel/intel:targets.mojo": "max/_plugin/intel/targets.mojo",
+    },
+)
+
+overlay_srcs(
+    name = "max_srcs",
+    layers = [
+        "//max/mojo/max/_driver/max_license:max_base_layer",
+        "//max/mojo/max/_driver/max_license/hal_backend:hal_backend_layer",
+        ":max_intel_layer",
+    ],
+)
+
+mojo_library(
+    name = "max",
+    srcs = [":max_srcs"],
+    tags = ["manual"],
+    deps = [
+        "//MLRT:Driver/MojoRuntimeBindings.import",
+        "@mojo//:std",
+    ],
+)
+
+mojo_toolchain(
+    name = "mojo_toolchain_target",
+    compiler_plugin = ":IntelCompilerPlugin.so",
+    driver_plugins = {":LevelZeroPlugin.so": "level_zero"},
+    lld = "@llvm-project//lld:lld",
+    mojo = "//Mojo/tools/mojo",
+)
+
+toolchain(
+    name = "mojo_toolchain",
+    toolchain = ":mojo_toolchain_target",
+    toolchain_type = "@rules_mojo//:toolchain_type",
+)
