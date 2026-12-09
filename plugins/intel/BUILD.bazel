@@ -93,6 +93,7 @@ overlay_layer(
     file_map = {
         "overlay/_overlay.mojo": "max/_plugin/_overlay.mojo",
         "//plugins/intel/intel:__init__.mojo": "max/_plugin/intel/__init__.mojo",
+        "//plugins/intel/intel:hal_extensions.mojo": "max/_plugin/intel/hal_extensions.mojo",
         "//plugins/intel/intel:max_plugin.mojo": "max/_plugin/intel/max_plugin.mojo",
         "//plugins/intel/intel:std_plugin.mojo": "max/_plugin/intel/std_plugin.mojo",
         "//plugins/intel/intel:targets.mojo": "max/_plugin/intel/targets.mojo",

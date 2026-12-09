@@ -13,5 +13,6 @@
 the targets that carry them."""
 
 from .std_plugin import LevelZeroPlugin, LevelZeroPluginHooks
+from .hal_extensions import LevelZeroHALExtensions
 from .max_plugin import LevelZeroMaxPlugin, LevelZeroMaxPluginHooks
 from .targets import IntelXe2, LevelZeroTargets, default_target, intel_xe2

@@ -22,6 +22,7 @@ from max.gpu.sync.sync import (
 
 from std._gpu.host.info import GPUInfo
 from max._plugin._shuffle import shuffle_words
+from .hal_extensions import LevelZeroHALExtensions
 from .targets import IntelXe2
 from max._plugin._trait import MaxPlugin, MaxPluginHooks, _check_dims_in_range
 from max._driver.max_license.hal.execution_config.gpu_execution_config import (
@@ -69,6 +70,7 @@ struct LevelZeroMaxPluginHooks[hooks_target: CompilationTarget](MaxPluginHooks):
     comptime warp_size = 16
     comptime gpu_info: Optional[GPUInfo] = IntelXe2.gpu_info
     comptime ExecutionConfigType = GPUExecutionConfiguration[]
+    comptime extensions = LevelZeroHALExtensions
     comptime barrier_fn: OptionalReg[_BarrierPluginHookFnType] = _barrier
     comptime syncwarp_fn: OptionalReg[_SyncwarpPluginHookFnType] = _syncwarp
 
