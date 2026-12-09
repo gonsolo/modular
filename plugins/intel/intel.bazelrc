@@ -1,0 +1,4 @@
+# Import from local.bazelrc to build with the Intel plugins.
+build:intel --//:hal_device_context=true
+build:intel --extra_toolchains=//plugins/intel:mojo_toolchain
+build:intel --extra_toolchains=//plugins/intel:gpu_toolchain

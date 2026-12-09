@@ -1,3 +1,4 @@
+load("@rules_mojo//mojo/private:mojo_gpu_toolchain.bzl", "mojo_gpu_toolchain")  # buildifier: disable=bzl-visibility
 load(
     "//bazel:api.bzl",
     "modular_cc_binary",
@@ -131,4 +132,17 @@ toolchain(
     name = "mojo_toolchain",
     toolchain = ":mojo_toolchain_target",
     toolchain_type = "@rules_mojo//:toolchain_type",
+)
+
+mojo_gpu_toolchain(
+    name = "xe2",
+    has_4_gpus = False,
+    multi_gpu = False,
+    target_accelerator = "intel:xe2",
+)
+
+toolchain(
+    name = "gpu_toolchain",
+    toolchain = ":xe2",
+    toolchain_type = "@rules_mojo//:gpu_toolchain_type",
 )
