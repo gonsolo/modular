@@ -328,6 +328,40 @@ modular_cc_binary(
     ],
 )
 
+modular_cc_binary(
+    # Mojo codegen backend for Intel GPUs: KGEN target traits, lowering and
+    # the SPIR-V backend, loaded through MODULAR_COMPILER_PLUGINS.
+    name = "IntelCompilerPlugin.so",
+    srcs = glob(
+        [
+            "lib/IntelCompiler/*.cpp",
+            "lib/IntelCompiler/*.h",
+        ],
+        allow_empty = False,
+    ),
+    # Shared with the compiler, so the plugin sees its LLVM and MLIR types.
+    dynamic_deps = [
+        "//Mojo:KGENPassCLOptions",
+        "//Support:Globals",
+        "//bazel/internal:MLIR",
+        "@llvm-project//llvm:LLVM",
+    ],
+    linkshared = True,
+    linkstatic = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//Mojo:HostBackend",
+        "//Mojo:KGENToLLVM",
+        "//Mojo:TargetLowering",
+        "//Mojo:TargetTraits",
+        "//Support:SymbolExport",
+        "@llvm-project//llvm:SPIRVCodeGen",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:LLVMDialect",
+        "@llvm-project//mlir:Pass",
+    ],
+)
+
 modular_cc_test(
     name = "LevelZeroPluginTest",
     size = "small",
