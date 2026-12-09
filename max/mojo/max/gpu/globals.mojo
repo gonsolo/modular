@@ -29,6 +29,8 @@ from std.sys.info import (
     is_nvidia_gpu,
 )
 
+from std.collections.string.string_span import _get_kgen_string
+
 from max._plugin import CurrentMaxPlugin
 
 # ===-----------------------------------------------------------------------===#
@@ -99,6 +101,10 @@ def _resolve_max_threads_per_block_metadata() -> __mlir_type.`!kgen.string`:
     elif is_apple_gpu():
         # That attribute is used to represent Metal's [[max_total_threads_per_threadgroup(x)]]
         return "pop.air.max_work_group_size".value
+    elif CurrentMaxPlugin.max_threads_per_block_metadata:
+        return _get_kgen_string[
+            CurrentMaxPlugin.max_threads_per_block_metadata.value()
+        ]()
     else:
         CompilationTarget.unsupported_target_error[
             operation="MAX_THREADS_PER_BLOCK_METADATA",

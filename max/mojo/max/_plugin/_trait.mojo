@@ -352,6 +352,10 @@ trait MaxPluginHooks:
     """The device's `GPUInfo`, for a target outside `TARGETS`; `None` looks
     it up there by the target's arch."""
 
+    comptime max_threads_per_block_metadata: Optional[StaticString] = None
+    """The `__llvm_metadata` key of a kernel's maximum block size, for a
+    target that `MAX_THREADS_PER_BLOCK_METADATA` doesn't know."""
+
     comptime warp_size: Int
     """The number of lanes in a warp on the target, which `WARP_SIZE` reads.
 
