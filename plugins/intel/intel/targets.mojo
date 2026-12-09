@@ -91,3 +91,8 @@ comptime IntelXe2 = TargetAccelerator[
 
 comptime intel_xe2 = _intel_xe2_target
 """The Xe2 compilation target, for `DeviceContext[intel_xe2]`."""
+
+
+def default_target() -> type_of(intel_xe2):
+    """The target the driver's `mojo_target` property names."""
+    return intel_xe2

@@ -1,0 +1,13 @@
+load("//bazel:api.bzl", "mojo_library")
+
+package(default_visibility = ["//visibility:public"])
+
+mojo_library(
+    name = "intel",
+    srcs = glob(["*.mojo"]),
+    tags = ["manual"],
+    deps = [
+        "//plugins/intel:max",
+        "@mojo//:std",
+    ],
+)

@@ -48,6 +48,8 @@ M_driver_status_t M_driver_property([[maybe_unused]] M_driver_driver_t handle,
   llvm::StringRef name(property_name);
   if (name == M_DRIVER_PROPERTY_API)
     *static_cast<const char **>(value) = "level_zero";
+  else if (name == M_DRIVER_PROPERTY_MOJO_TARGET)
+    *static_cast<const char **>(value) = "intel.targets.default_target";
   else if (name == M_DRIVER_PROPERTY_VERSION) {
     M_driver_version *version = static_cast<M_driver_version *>(value);
     version->major = M_DRIVER_INTERFACE_VERSION_MAJOR;
