@@ -22,6 +22,9 @@
 #include "Mojo/ToolCommon/CompilationOptions.h"
 
 #include "llvm/IR/Constants.h"
+#include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/InstIterator.h"
+#include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Support/CommandLine.h"
@@ -52,6 +55,48 @@ void enableIntelExtensions() {
       extensions += "," + *extra;
     it->second->addOccurrence(0, "spirv-ext", extensions);
   });
+}
+
+/// Rewrites llvm.vector.splice.{left,right}, which the SPIR-V backend cannot
+/// select, as shuffles of fixed-length vectors.
+void expandVectorSplices(llvm::Module &module) {
+  llvm::SmallVector<llvm::IntrinsicInst *> splices;
+  for (llvm::Function &func : module)
+    for (llvm::Instruction &inst : llvm::instructions(func))
+      if (auto *ii = llvm::dyn_cast<llvm::IntrinsicInst>(&inst))
+        if ((ii->getIntrinsicID() == llvm::Intrinsic::vector_splice_left ||
+             ii->getIntrinsicID() == llvm::Intrinsic::vector_splice_right) &&
+            llvm::isa<llvm::FixedVectorType>(ii->getType()))
+          splices.push_back(ii);
+  for (llvm::IntrinsicInst *ii : splices) {
+    llvm::IRBuilder<> b(ii);
+    bool left = ii->getIntrinsicID() == llvm::Intrinsic::vector_splice_left;
+    llvm::Value *v1 = ii->getArgOperand(0), *v2 = ii->getArgOperand(1);
+    llvm::Value *off = ii->getArgOperand(2);
+    unsigned n = llvm::cast<llvm::FixedVectorType>(ii->getType())->getNumElements();
+    llvm::Value *result;
+    if (auto *c = llvm::dyn_cast<llvm::ConstantInt>(off)) {
+      uint64_t start = left ? c->getZExtValue() : n - c->getZExtValue();
+      llvm::SmallVector<int> mask;
+      for (unsigned i = 0; i < n; ++i)
+        mask.push_back(start + i);
+      result = b.CreateShuffleVector(v1, v2, mask);
+    } else {
+      llvm::Value *nv = b.getInt32(n);
+      llvm::Value *start = left ? off : b.CreateSub(nv, off);
+      result = llvm::PoisonValue::get(ii->getType());
+      for (unsigned i = 0; i < n; ++i) {
+        llvm::Value *idx = b.CreateAdd(start, b.getInt32(i));
+        llvm::Value *inV1 = b.CreateICmpULT(idx, nv);
+        llvm::Value *e = b.CreateSelect(
+            inV1, b.CreateExtractElement(v1, idx),
+            b.CreateExtractElement(v2, b.CreateSub(idx, nv)));
+        result = b.CreateInsertElement(result, e, i);
+      }
+    }
+    ii->replaceAllUsesWith(result);
+    ii->eraseFromParent();
+  }
 }
 
 class SPIRVBackend final : public HostBackend {
@@ -106,6 +151,7 @@ public:
 
   ErrorOr<BufferRef> emitObject(llvm::Module &module,
                                 EmitContext &ctx) const override {
+    expandVectorSplices(module);
     if (auto path = llvm::sys::Process::GetEnv("MOJO_SPIRV_DUMP_IR")) {
       std::error_code ec;
       llvm::raw_fd_ostream os(*path, ec);
