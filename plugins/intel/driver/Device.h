@@ -20,10 +20,14 @@
 
 #include "llvm/ADT/StringRef.h"
 
+#include <mutex>
+
 struct M_driver_device {
 private:
   M_driver_driver &driver;
   int deviceId;
+  std::once_flag vramOnce;
+  zes_mem_handle_t vram = nullptr;
 
 public:
   ze_device_handle_t zeDevice;
@@ -32,6 +36,8 @@ public:
   ze_device_ip_version_ext_t ipVersion = zeDesc<ze_device_ip_version_ext_t>(ZE_STRUCTURE_TYPE_DEVICE_IP_VERSION_EXT);
   /// Ordinal of the command queue group that runs compute work.
   uint32_t computeOrdinal = 0;
+  /// The device's local memory in Sysman, null without Sysman.
+  zes_mem_handle_t vramModule();
 
   // Level Zero has no current device; kept for parity with the other plugins.
   DriverResult<void> deviceMethodPreamble() { return {}; }

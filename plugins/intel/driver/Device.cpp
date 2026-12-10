@@ -135,3 +135,41 @@ M_driver_status_t M_driver_device::attribute(int32_t attribute,
     return M_DRIVER_STATUS_ARGUMENT_OUT_OF_RANGE;
   }
 }
+
+zes_mem_handle_t M_driver_device::vramModule() {
+  std::call_once(vramOnce, [this] {
+    ZeApi &ze = this->ze();
+    if (!ze.zesInit || ze.zesInit(0) != ZE_RESULT_SUCCESS)
+      return;
+    uint32_t numDrivers = 0;
+    if (ze.zesDriverGet(&numDrivers, nullptr) != ZE_RESULT_SUCCESS)
+      return;
+    std::vector<zes_driver_handle_t> drivers(numDrivers);
+    ze.zesDriverGet(&numDrivers, drivers.data());
+    for (zes_driver_handle_t drv : drivers) {
+      uint32_t numDevices = 0;
+      ze.zesDeviceGet(drv, &numDevices, nullptr);
+      std::vector<zes_device_handle_t> devices(numDevices);
+      ze.zesDeviceGet(drv, &numDevices, devices.data());
+      for (zes_device_handle_t dev : devices) {
+        zes_device_properties_t p = {ZES_STRUCTURE_TYPE_DEVICE_PROPERTIES};
+        if (ze.zesDeviceGetProperties(dev, &p) != ZE_RESULT_SUCCESS ||
+            std::memcmp(p.core.uuid.id, props.uuid.id, ZE_MAX_DEVICE_UUID_SIZE))
+          continue;
+        uint32_t numModules = 0;
+        ze.zesDeviceEnumMemoryModules(dev, &numModules, nullptr);
+        std::vector<zes_mem_handle_t> modules(numModules);
+        ze.zesDeviceEnumMemoryModules(dev, &numModules, modules.data());
+        for (zes_mem_handle_t m : modules) {
+          zes_mem_properties_t mp = {ZES_STRUCTURE_TYPE_MEM_PROPERTIES};
+          if (ze.zesMemoryGetProperties(m, &mp) == ZE_RESULT_SUCCESS &&
+              mp.location == ZES_MEM_LOC_DEVICE && !mp.onSubdevice) {
+            vram = m;
+            return;
+          }
+        }
+      }
+    }
+  });
+  return vram;
+}

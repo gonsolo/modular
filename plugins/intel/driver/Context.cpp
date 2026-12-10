@@ -128,6 +128,15 @@ M_driver_status_t M_driver_context::memoryInfo(uint64_t *free,
                                                uint64_t *total) {
   if (free == nullptr || total == nullptr)
     return M_DRIVER_STATUS_INVALID_ARG;
+  // Sysman sees the whole device, driver allocations such as kernels' private memory included.
+  if (zes_mem_handle_t vram = device.vramModule()) {
+    zes_mem_state_t state = {ZES_STRUCTURE_TYPE_MEM_STATE};
+    if (ze().zesMemoryGetState(vram, &state) == ZE_RESULT_SUCCESS && state.size) {
+      *free = state.free;
+      *total = state.size;
+      return M_DRIVER_STATUS_SUCCESS;
+    }
+  }
   uint32_t count = 0;
   ze().zeDeviceGetMemoryProperties(device.zeDevice, &count, nullptr);
   std::vector<ze_device_memory_properties_t> props(count, zeDesc<ze_device_memory_properties_t>(ZE_STRUCTURE_TYPE_DEVICE_MEMORY_PROPERTIES));

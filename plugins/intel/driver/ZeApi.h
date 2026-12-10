@@ -21,6 +21,7 @@
 #include "Error.h"
 
 #include "level_zero/ze_api.h"
+#include "level_zero/zes_api.h"
 
 #include "llvm/ADT/Twine.h"
 
@@ -69,6 +70,16 @@
   ZE_FN(zeKernelGetProperties)                                             \
   ZE_FN(zeKernelSetArgumentValue)
 
+// Sysman, for the device's free memory; optional, null if the loader lacks it.
+#define ZES_FORALL_FUNCTIONS(ZE_FN)                                            \
+  ZE_FN(zesInit)                                                               \
+  ZE_FN(zesDriverGet)                                                          \
+  ZE_FN(zesDeviceGet)                                                          \
+  ZE_FN(zesDeviceGetProperties)                                                \
+  ZE_FN(zesDeviceEnumMemoryModules)                                            \
+  ZE_FN(zesMemoryGetProperties)                                                \
+  ZE_FN(zesMemoryGetState)
+
 /// A zero-initialized Level Zero descriptor or properties struct of type `stype`.
 template <typename T> T zeDesc(ze_structure_type_t stype) {
   T desc{};
@@ -81,6 +92,7 @@ struct ZeApi {
 
 #define DECLARE_FN_PTR(name) decltype(&::name) name = nullptr;
   ZE_FORALL_FUNCTIONS(DECLARE_FN_PTR)
+  ZES_FORALL_FUNCTIONS(DECLARE_FN_PTR)
 #undef DECLARE_FN_PTR
 
   ZeApi(const ZeApi &) = delete;
@@ -91,6 +103,7 @@ struct ZeApi {
     other.lib = nullptr;
 #define MOVE_FN_PTR(name) name = other.name;
     ZE_FORALL_FUNCTIONS(MOVE_FN_PTR)
+    ZES_FORALL_FUNCTIONS(MOVE_FN_PTR)
 #undef MOVE_FN_PTR
     return *this;
   }
@@ -118,6 +131,10 @@ struct ZeApi {
   }
     ZE_FORALL_FUNCTIONS(LOAD_SYM)
 #undef LOAD_SYM
+#define LOAD_OPTIONAL_SYM(name)                                                \
+  api.name = reinterpret_cast<decltype(api.name)>(dlsym(lib, #name));
+    ZES_FORALL_FUNCTIONS(LOAD_OPTIONAL_SYM)
+#undef LOAD_OPTIONAL_SYM
     return api;
   }
 
