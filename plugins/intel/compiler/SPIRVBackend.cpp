@@ -21,13 +21,16 @@
 
 #include "Mojo/ToolCommon/CompilationOptions.h"
 
+#include "SPIRVCommandLine.h"
+#include "SPIRVSubtarget.h"
+#include "SPIRVTargetMachine.h"
+
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
-#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Process.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -37,24 +40,26 @@
 namespace M::KGEN {
 namespace {
 
-/// Enables the SPIR-V extensions Intel's driver supports; LLVM's SPIR-V backend
-/// only takes them from its `-spirv-ext` option.
-void enableIntelExtensions() {
-  static std::once_flag once;
-  std::call_once(once, [] {
-    auto &options = llvm::cl::getRegisteredOptions();
-    auto it = options.find("spirv-ext");
-    if (it == options.end())
-      return;
-    std::string extensions = "+SPV_EXT_shader_atomic_float_add,"
-                             "+SPV_EXT_shader_atomic_float_min_max,"
-                             "+SPV_INTEL_subgroups,"
-                             "+SPV_INTEL_masked_gather_scatter,"
-                             "+SPV_EXT_relaxed_printf_string_address_space";
+/// The SPIR-V extensions Intel's driver supports. LLVM's SPIR-V backend reads
+/// `-spirv-ext` from the target machine's library options, which the host does
+/// not fill, so they are set on the subtarget directly.
+void enableIntelExtensions(llvm::TargetMachine &tm) {
+  static const llvm::ExtensionSet extensions = [] {
+    std::string names = "+SPV_EXT_shader_atomic_float_add,"
+                        "+SPV_EXT_shader_atomic_float_min_max,"
+                        "+SPV_INTEL_subgroups,"
+                        "+SPV_INTEL_masked_gather_scatter,"
+                        "+SPV_EXT_relaxed_printf_string_address_space";
     if (auto extra = llvm::sys::Process::GetEnv("MOJO_SPIRV_EXT"))
-      extensions += "," + *extra;
-    it->second->addOccurrence(0, "spirv-ext", extensions);
-  });
+      names += "," + *extra;
+    llvm::ExtensionSet enabled, disabled;
+    if (llvm::Error e = llvm::SPIRVExtensionsParser::parse(names, enabled, disabled))
+      llvm::report_fatal_error(std::move(e));
+    return enabled;
+  }();
+  auto &spirv = static_cast<llvm::SPIRVTargetMachine &>(tm);
+  const_cast<llvm::SPIRVSubtarget *>(spirv.getSubtargetImpl())
+      ->initAvailableExtensions(extensions);
 }
 
 /// Rewrites llvm.vector.splice.{left,right}, which the SPIR-V backend cannot
@@ -137,14 +142,14 @@ public:
   CompilationOptions
   adjustOptionsForTargetMachine(const CompilationOptions &options,
                                 llvm::StringRef moduleTriple) const override {
-    enableIntelExtensions();
     CompilationOptions adjusted = options;
     adjusted.targetCpu = "";
     return adjusted;
   }
 
-  void finalizeModuleForTarget(llvm::Module &module, llvm::TargetMachine &,
+  void finalizeModuleForTarget(llvm::Module &module, llvm::TargetMachine &tm,
                                llvm::StringRef) const override {
+    enableIntelExtensions(tm);
     for (llvm::Function &func : module)
       func.removeFnAttr("target-cpu");
   }
