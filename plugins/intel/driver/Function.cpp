@@ -107,6 +107,12 @@ M_driver_runtime_bundle::load(M_driver_context &ctx,
   }
   if (log)
     ctx.ze().zeModuleBuildLogDestroy(log);
+  // Warms the driver's kernel cache without loading: no kernels, so no private memory.
+  static const bool compileOnly = getenv("MODULAR_L0_COMPILE_ONLY") != nullptr;
+  if (compileOnly) {
+    ctx.ze().zeModuleDestroy(module);
+    return tl::unexpected(M_DRIVER_STATUS_EXECUTE_MODE_NOT_SUPPORTED);
+  }
   return new M_driver_runtime_bundle{.module = module};
 }
 
