@@ -12,7 +12,11 @@ package(
 exports_files(
     [
         "test_hal_driver.mojo",
+        "test_hal_driver_main.mojo",
         "test_hal_ops.mojo",
+        "test_hal_ops_main.mojo",
+        "test_e2e_driver_ukl_main.mojo",
+        "test_gpt2_kernels_ukl_main.mojo",
         "test_python_hal.py",
     ],
     visibility = ["//plugins:__subpackages__"],
