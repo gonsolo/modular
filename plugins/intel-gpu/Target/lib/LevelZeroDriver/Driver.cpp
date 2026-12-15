@@ -13,35 +13,40 @@
 
 #include "Driver.h"
 
-#include <new>
+#include <memory>
 
-/// The synthetic device count. A real backend replaces this with whatever its
-/// vendor runtime enumerates.
-static constexpr int64_t kIntelDeviceCount = 1;
+using M::Target::LevelZero::zeErrorStatus;
 
-M_driver_driver::M_driver_driver() {
-  devices.reserve(kIntelDeviceCount);
-  for (int64_t i = 0; i < kIntelDeviceCount; i++)
-    devices.emplace_back(i);
-}
-
-M_driver_status_t M_driver_driver::create(M_driver_driver_t *driver) {
-  auto *created = new (std::nothrow) M_driver_driver();
-  if (created == nullptr)
-    return M_DRIVER_STATUS_OUT_OF_MEMORY;
-  *driver = created;
-  return M_DRIVER_STATUS_SUCCESS;
-}
-
-M_driver_status_t M_driver_driver::destroy(M_driver_driver_t driver) {
-  delete driver;
-  return M_DRIVER_STATUS_SUCCESS;
-}
-
-M_driver_status_t M_driver_driver::deviceAt(int64_t deviceId,
-                                            M_driver_device_t *device) {
-  if (deviceId < 0 || deviceId >= static_cast<int64_t>(devices.size()))
-    return M_DRIVER_STATUS_BAD_DEVICE;
-  *device = &devices[static_cast<size_t>(deviceId)];
-  return M_DRIVER_STATUS_SUCCESS;
+DriverResult<M_driver_driver_t> M_driver_driver::create() {
+  DriverResult<ZeApi> api = ZeApi::load();
+  if (!api)
+    return tl::unexpected(api.error());
+  auto driver = std::make_unique<M_driver_driver>(std::move(*api));
+  ZeApi &ze = driver->ze();
+  if (ze_result_t r = ze.zeInit(ZE_INIT_FLAG_GPU_ONLY); r != ZE_RESULT_SUCCESS) {
+    driver->initStatus = zeErrorStatus(driver.get(), r, "zeInit");
+    return driver.release();
+  }
+  uint32_t numDrivers = 0;
+  ze.zeDriverGet(&numDrivers, nullptr);
+  std::vector<ze_driver_handle_t> drivers(numDrivers);
+  ze.zeDriverGet(&numDrivers, drivers.data());
+  // The first driver with GPUs owns all devices this plugin exposes.
+  for (ze_driver_handle_t zeDriver : drivers) {
+    uint32_t numDevices = 0;
+    ze.zeDeviceGet(zeDriver, &numDevices, nullptr);
+    std::vector<ze_device_handle_t> devices(numDevices);
+    ze.zeDeviceGet(zeDriver, &numDevices, devices.data());
+    for (ze_device_handle_t device : devices) {
+      ze_device_properties_t props = zeDesc<ze_device_properties_t>(ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES);
+      if (ze.zeDeviceGetProperties(device, &props) == ZE_RESULT_SUCCESS &&
+          props.type == ZE_DEVICE_TYPE_GPU)
+        driver->devices.push_back(device);
+    }
+    if (!driver->devices.empty()) {
+      driver->zeDriver = zeDriver;
+      break;
+    }
+  }
+  return driver.release();
 }

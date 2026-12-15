@@ -10,39 +10,44 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //===----------------------------------------------------------------------===//
-//
-// The driver object behind `M_driver_driver_t`: the plugin's persistent state,
-// created once by `M_driver_create()`. A real backend opens its vendor runtime
-// here and enumerates whatever that runtime reports; this template owns a fixed
-// list of one synthetic device so every device entry point stays reachable.
-//
-//===----------------------------------------------------------------------===//
 
-#ifndef PLUGINS_INTEL_GPU_TARGET_LIB_LEVELZERODRIVER_DRIVER_H
-#define PLUGINS_INTEL_GPU_TARGET_LIB_LEVELZERODRIVER_DRIVER_H
+#ifndef TARGET_LIB_LEVELZERO_DRIVER_H
+#define TARGET_LIB_LEVELZERO_DRIVER_H
 
-#include "Device.h"
-#include "HAL/M_driver_driver.h"
+#include "Error.h"
+#include "ZeApi.h"
+
+#include "Target/lib/Support/Utils.h"
 
 #include <vector>
 
+using M::Target::CustomStatus;
+
 struct M_driver_driver {
-  [[nodiscard]] static M_driver_status_t create(M_driver_driver_t *driver);
-  static M_driver_status_t destroy(M_driver_driver_t driver);
-
-  int64_t deviceCount() const { return static_cast<int64_t>(devices.size()); }
-
-  /// Hands out a borrowed pointer to the device at `deviceId`, or
-  /// `M_DRIVER_STATUS_BAD_DEVICE` if the id is out of range. The HAL has no
-  /// device-destroy entry point, so devices are owned by the driver for its
-  /// whole lifetime; `devices` must therefore never be resized after
-  /// construction, or previously handed-out pointers would dangle.
-  M_driver_status_t deviceAt(int64_t deviceId, M_driver_device_t *device);
-
 private:
-  M_driver_driver();
+  ZeApi rawZeApi;
 
-  std::vector<M_driver_device> devices;
+public:
+  CustomStatus status;
+  M_driver_status_t initStatus = M_DRIVER_STATUS_SUCCESS;
+  ze_driver_handle_t zeDriver = nullptr;
+  std::vector<ze_device_handle_t> devices;
+
+  [[nodiscard]] static DriverResult<M_driver_driver_t> create();
+  static M_driver_status_t destroy(M_driver_driver_t driver) {
+    delete driver;
+    return M_DRIVER_STATUS_SUCCESS;
+  }
+
+  M_driver_driver(ZeApi &&rawZeApi)
+      : rawZeApi(std::move(rawZeApi)),
+        status(M_DRIVER_NUM_CUSTOM_STATUS_CODES) {}
+  ~M_driver_driver() { rawZeApi.unload(); }
+
+  ZeApi &ze() { return rawZeApi; }
+  DriverResult<int64_t> deviceCount() {
+    return static_cast<int64_t>(devices.size());
+  }
 };
 
-#endif // PLUGINS_INTEL_GPU_TARGET_LIB_LEVELZERODRIVER_DRIVER_H
+#endif // TARGET_LIB_LEVELZERO_DRIVER_H

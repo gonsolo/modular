@@ -10,18 +10,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //===----------------------------------------------------------------------===//
-//
-// Queue entry points, mirroring `HAL/M_driver_queue.h`. All but
-// `M_driver_queue_property` are stubs; see `M_driver_context.cpp`.
-//
-//===----------------------------------------------------------------------===//
 
-#include "HAL/M_driver_queue.h"
+#include "Context.h"
+#include "Device.h"
+#include "Driver.h"
+#include "Function.h"
+#include "HAL/M_driver_api.h"
+#include "Queue.h"
+#include "llvm/ADT/Twine.h"
+#include "llvm/Support/FormatVariadic.h"
 
-#include "Validate.h"
-
-#include <cstring>
-#include <type_traits>
 
 M_driver_status_t M_driver_queue_create(M_driver_context_t context,
                                         M_driver_queue_t *queue) {
@@ -29,16 +27,16 @@ M_driver_status_t M_driver_queue_create(M_driver_context_t context,
     return M_DRIVER_STATUS_BAD_CONTEXT;
   if (queue == nullptr)
     return M_DRIVER_STATUS_INVALID_ARG;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  DriverResult<M_driver_queue_t> result = M_driver_queue::create(*context);
+  if (!result)
+    return result.error();
+  *queue = *result;
+  return M_DRIVER_STATUS_SUCCESS;
 }
 
 M_driver_status_t M_driver_queue_destroy(M_driver_context_t context,
                                          M_driver_queue_t queue) {
-  if (context == nullptr)
-    return M_DRIVER_STATUS_BAD_CONTEXT;
-  if (queue == nullptr)
-    return M_DRIVER_STATUS_BAD_QUEUE;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  return M_driver_queue::destroy(queue);
 }
 
 M_driver_status_t M_driver_queue_copy_to_device(M_driver_queue_t queue,
@@ -46,11 +44,7 @@ M_driver_status_t M_driver_queue_copy_to_device(M_driver_queue_t queue,
                                                 const void *src) {
   if (queue == nullptr)
     return M_DRIVER_STATUS_BAD_QUEUE;
-  if (M_driver_status_t status = checkMemoryView(dst))
-    return status;
-  if (src == nullptr)
-    return M_DRIVER_STATUS_INVALID_ARG;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  return queue->copyToDevice(dst->memory, dst->offset, src, dst->size);
 }
 
 M_driver_status_t M_driver_queue_copy_from_device(M_driver_queue_t queue,
@@ -58,11 +52,7 @@ M_driver_status_t M_driver_queue_copy_from_device(M_driver_queue_t queue,
                                                   M_driver_memory_view_t src) {
   if (queue == nullptr)
     return M_DRIVER_STATUS_BAD_QUEUE;
-  if (dst == nullptr)
-    return M_DRIVER_STATUS_INVALID_ARG;
-  if (M_driver_status_t status = checkMemoryView(src))
-    return status;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  return queue->copyFromDevice(dst, src->memory, src->offset, src->size);
 }
 
 M_driver_status_t M_driver_queue_copy_intra_device(M_driver_queue_t queue,
@@ -70,11 +60,10 @@ M_driver_status_t M_driver_queue_copy_intra_device(M_driver_queue_t queue,
                                                    M_driver_memory_view_t src) {
   if (queue == nullptr)
     return M_DRIVER_STATUS_BAD_QUEUE;
-  if (M_driver_status_t status = checkMemoryView(dst))
-    return status;
-  if (M_driver_status_t status = checkMemoryView(src))
-    return status;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  if (dst == nullptr || src == nullptr)
+    return M_DRIVER_STATUS_BAD_MEMORY;
+  return queue->copyIntraDevice(dst->memory, dst->offset, src->memory,
+                                src->offset, dst->size);
 }
 
 M_driver_status_t M_driver_queue_copy_inter_device(
@@ -82,34 +71,33 @@ M_driver_status_t M_driver_queue_copy_inter_device(
     M_driver_memory_view_t src, M_driver_context_t src_context) {
   if (queue == nullptr)
     return M_DRIVER_STATUS_BAD_QUEUE;
+  if (dst == nullptr || src == nullptr)
+    return M_DRIVER_STATUS_BAD_MEMORY;
   if (src_context == nullptr)
     return M_DRIVER_STATUS_BAD_CONTEXT;
-  if (M_driver_status_t status = checkMemoryView(dst))
-    return status;
-  if (M_driver_status_t status = checkMemoryView(src))
-    return status;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  return queue->copyInterDevice(dst->memory, dst->offset, src->memory,
+                                src->offset, dst->size, src_context);
 }
 
 M_driver_status_t M_driver_queue_set_memory(M_driver_queue_t queue,
                                             M_driver_memory_view_t dst,
-                                            [[maybe_unused]] uint8_t value) {
+                                            uint8_t value) {
   if (queue == nullptr)
     return M_DRIVER_STATUS_BAD_QUEUE;
-  if (M_driver_status_t status = checkMemoryView(dst))
-    return status;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  if (dst == nullptr)
+    return M_DRIVER_STATUS_BAD_MEMORY;
+  return queue->setMemory(dst->memory, dst->offset, dst->size, value);
 }
 
 M_driver_status_t M_driver_queue_fill(M_driver_queue_t queue,
                                       M_driver_memory_view_t dst,
-                                      [[maybe_unused]] uint64_t value,
-                                      uint64_t value_size) {
+                                      uint64_t value, uint64_t value_size) {
   if (queue == nullptr)
     return M_DRIVER_STATUS_BAD_QUEUE;
-  if (M_driver_status_t status = checkFill(dst, value_size))
-    return status;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  if (dst == nullptr)
+    return M_DRIVER_STATUS_BAD_MEMORY;
+  return queue->fillMemory(dst->memory, dst->offset, dst->size, value,
+                           value_size);
 }
 
 M_driver_status_t
@@ -122,17 +110,11 @@ M_driver_queue_execute(M_driver_queue_t queue, M_driver_function_t function,
     return M_DRIVER_STATUS_BAD_FUNCTION;
   if (config == nullptr)
     return M_DRIVER_STATUS_INVALID_ARG;
-  // A mode outside the enum is malformed. A defined mode the device cannot
-  // run returns M_DRIVER_STATUS_EXECUTE_MODE_NOT_SUPPORTED once implemented.
-  // The caller is C, so read the raw bits: an out-of-range enum is UB in C++.
-  std::underlying_type_t<M_driver_queue_execute_mode_t> mode;
-  std::memcpy(&mode, &config->mode, sizeof(mode));
-  if (mode != M_DRIVER_QUEUE_EXECUTE_MODE_GPU &&
-      mode != M_DRIVER_QUEUE_EXECUTE_MODE_NPU)
-    return M_DRIVER_STATUS_INVALID_ARG;
-  if (num_args > 0 && (args == nullptr || arg_sizes == nullptr))
-    return M_DRIVER_STATUS_INVALID_ARG;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+
+  if (config->mode != M_DRIVER_QUEUE_EXECUTE_MODE_GPU)
+    return M_DRIVER_STATUS_EXECUTE_MODE_NOT_SUPPORTED;
+  return function->launch(*queue, config->config.gpu, args, arg_sizes,
+                          num_args);
 }
 
 M_driver_status_t M_driver_queue_record_event(M_driver_queue_t queue,
@@ -141,7 +123,7 @@ M_driver_status_t M_driver_queue_record_event(M_driver_queue_t queue,
     return M_DRIVER_STATUS_BAD_QUEUE;
   if (event == nullptr)
     return M_DRIVER_STATUS_BAD_EVENT;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  return queue->recordEvent(event);
 }
 
 M_driver_status_t M_driver_queue_wait_for_events(M_driver_queue_t queue,
@@ -149,27 +131,15 @@ M_driver_status_t M_driver_queue_wait_for_events(M_driver_queue_t queue,
                                                  uint32_t num_events) {
   if (queue == nullptr)
     return M_DRIVER_STATUS_BAD_QUEUE;
-  if (num_events > 0 && events == nullptr)
-    return M_DRIVER_STATUS_INVALID_ARG;
-  for (uint32_t i = 0; i < num_events; i++)
-    if (events[i] == nullptr)
-      return M_DRIVER_STATUS_BAD_EVENT;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  if (events == nullptr)
+    return M_DRIVER_STATUS_BAD_EVENT;
+  return queue->waitForEvents(events, num_events);
 }
 
 M_driver_status_t M_driver_queue_synchronize(M_driver_queue_t queue) {
   if (queue == nullptr)
     return M_DRIVER_STATUS_BAD_QUEUE;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
-}
-
-M_driver_status_t M_driver_queue_is_stream(M_driver_queue_t queue,
-                                           bool *is_stream) {
-  if (queue == nullptr)
-    return M_DRIVER_STATUS_BAD_QUEUE;
-  if (is_stream == nullptr)
-    return M_DRIVER_STATUS_INVALID_ARG;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  return queue->synchronize();
 }
 
 M_driver_status_t M_driver_queue_property(M_driver_queue_t queue,
@@ -179,17 +149,27 @@ M_driver_status_t M_driver_queue_property(M_driver_queue_t queue,
     return M_DRIVER_STATUS_BAD_QUEUE;
   if (property_name == nullptr || value == nullptr)
     return M_DRIVER_STATUS_INVALID_ARG;
-  // No native queue object to expose. A backend with one, such as a stream or
-  // command queue, returns it for `M_DRIVER_QUEUE_PROPERTY_NATIVE_HANDLE`.
+  if (llvm::StringRef(property_name) == M_DRIVER_QUEUE_PROPERTY_NATIVE_HANDLE) {
+    *static_cast<uint64_t *>(value) = reinterpret_cast<uint64_t>(queue->list);
+    return M_DRIVER_STATUS_SUCCESS;
+  }
   return M_DRIVER_STATUS_UNKNOWN_PROPERTY_NAME;
 }
 
-M_driver_status_t
-M_driver_queue_launch_host_func(M_driver_queue_t queue, void (*fn)(void *),
-                                [[maybe_unused]] void *user_data) {
+M_driver_status_t M_driver_queue_is_stream(M_driver_queue_t queue,
+                                           bool *is_stream) {
   if (queue == nullptr)
     return M_DRIVER_STATUS_BAD_QUEUE;
-  if (fn == nullptr)
+  if (is_stream == nullptr)
     return M_DRIVER_STATUS_INVALID_ARG;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  *is_stream = true;
+  return M_DRIVER_STATUS_SUCCESS;
+}
+
+M_driver_status_t M_driver_queue_launch_host_func(M_driver_queue_t queue,
+                                                  void (*fn)(void *),
+                                                  void *user_data) {
+  if (queue == nullptr)
+    return M_DRIVER_STATUS_BAD_QUEUE;
+  return queue->launchHostFunc(fn, user_data);
 }

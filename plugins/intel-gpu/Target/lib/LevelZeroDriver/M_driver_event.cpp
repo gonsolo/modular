@@ -10,13 +10,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 //===----------------------------------------------------------------------===//
-//
-// Event entry points, mirroring `HAL/M_driver_event.h`. All are stubs; see
-// `M_driver_context.cpp`.
-//
-//===----------------------------------------------------------------------===//
 
-#include "HAL/M_driver_event.h"
+#include "Context.h"
+#include "Event.h"
+#include "HAL/M_driver_api.h"
 
 M_driver_status_t M_driver_event_create(M_driver_context_t context,
                                         M_driver_event_flags_t flags,
@@ -27,7 +24,12 @@ M_driver_status_t M_driver_event_create(M_driver_context_t context,
     return M_DRIVER_STATUS_INVALID_ARG;
   if (event == nullptr)
     return M_DRIVER_STATUS_INVALID_ARG;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  DriverResult<M_driver_event_t> result =
+      M_driver_event::create(*context, flags);
+  if (!result)
+    return result.error();
+  *event = *result;
+  return M_DRIVER_STATUS_SUCCESS;
 }
 
 M_driver_status_t M_driver_event_destroy(M_driver_context_t context,
@@ -36,7 +38,7 @@ M_driver_status_t M_driver_event_destroy(M_driver_context_t context,
     return M_DRIVER_STATUS_BAD_CONTEXT;
   if (event == nullptr)
     return M_DRIVER_STATUS_BAD_EVENT;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  return M_driver_event::destroy(*context, event);
 }
 
 M_driver_status_t M_driver_event_synchronize(M_driver_context_t context,
@@ -45,7 +47,7 @@ M_driver_status_t M_driver_event_synchronize(M_driver_context_t context,
     return M_DRIVER_STATUS_BAD_CONTEXT;
   if (event == nullptr)
     return M_DRIVER_STATUS_BAD_EVENT;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  return M_driver_event::synchronize(*context, event);
 }
 
 M_driver_status_t M_driver_is_event_ready(M_driver_context_t context,
@@ -55,7 +57,5 @@ M_driver_status_t M_driver_is_event_ready(M_driver_context_t context,
     return M_DRIVER_STATUS_BAD_CONTEXT;
   if (event == nullptr)
     return M_DRIVER_STATUS_BAD_EVENT;
-  if (is_ready == nullptr)
-    return M_DRIVER_STATUS_INVALID_ARG;
-  return M_DRIVER_STATUS_UNIMPLEMENTED;
+  return M_driver_event::isReady(*context, event, is_ready);
 }

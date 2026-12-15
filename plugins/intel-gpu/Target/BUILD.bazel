@@ -1,10 +1,9 @@
 load("@bazel_skylib//rules:build_test.bzl", "build_test")
-load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("//bazel:api.bzl", "modular_cc_test", "modular_shared_library")
 
 package(default_visibility = ["//visibility:public"])
 
-# The driver runtime plugin, `dlopen`'d through `MODULAR_DRIVER_PLUGINS`.
+# The driver runtime plugin, `dlopen`'d through `MODULAR_DRIVER_PLUGINS`. It opens the Level Zero loader at run time.
 modular_shared_library(
     name = "LevelZeroDriverPlugin",
     srcs = glob([
@@ -13,53 +12,39 @@ modular_shared_library(
     ]),
     # The macro defaults this to ["include"]; this package exports no headers.
     includes = [],
+    linkopts = ["-ldl"],
     deps = [
-        # Declares the `M_driver_*` C API this plugin implements.
         "//SDK:HAL",
-        # `standardStatusMessages` and `M::Target::copyStatusMessage`, used by
-        # `M_driver_status_message()` in M_driver_common.cpp.
         "//Target:Support",
+        "@dlpack",
+        "@level_zero_include//:ze_headers",
+        "@llvm-project//llvm:Support",
+        "@tl_expected",
     ],
 )
 
-cc_test(
-    name = "LevelZeroDriverPluginTest",
-    size = "small",
-    srcs = [
-        "test/Fixture.h",
-        "test/LevelZeroDriverPluginTest.cpp",
-    ],
-    copts = [
-        # Every `TEST_F` registers itself from a static object.
-        "-Wno-global-constructors",
-    ],
-    data = [":LevelZeroDriverPlugin"],
-    env = {
-        "MODULAR_DRIVER_PLUGINS": "level_zero@$(rootpath :LevelZeroDriverPlugin)",
-    },
-    deps = [
-        # Reads `MODULAR_DRIVER_PLUGINS` the way the runtime does.
-        "//MLRT:Driver/DriverPluginSpec",
-        # Fixture.h needs the HAL's `M_driver_*_func_ptr_t` typedefs and the
-        # symbol list to give each `dlsym` result a type. Headers only: the entry points themselves
-        # come from the plugin `.so` at runtime, not from this dep.
-        "//SDK:HAL",
-        "//Target:HALSymbolGroup",
-        "@googletest//:gtest_main",
-    ],
-)
-
-# The shared HAL conformance suite. The next milestone; expected to fail while
-# contexts, memory and queues are stubs.
+# The shared HAL conformance suite, with a SPIR-V vector add for the launch tests. Needs the GPU.
 modular_cc_test(
     name = "LevelZeroDriverConformanceTest",
     size = "small",
-    data = [":LevelZeroDriverPlugin"],
+    data = [
+        ":LevelZeroDriverPlugin",
+        "test/vec_add.spv",
+    ],
     env = {
         "MODULAR_DRIVER_PLUGINS": "level_zero@$(rootpath :LevelZeroDriverPlugin)",
+        "MODULAR_DRIVER_TEST_KERNEL": "$(rootpath test/vec_add.spv)",
+        "MODULAR_DRIVER_TEST_KERNEL_FILE_TYPE": "spirv",
+        "MODULAR_DRIVER_TEST_KERNEL_FUNCTION": "vec_add",
     },
-    tags = ["manual"],
-    deps = ["//Target:DriverPluginTests"],
+    tags = [
+        "gpu",
+        "manual",
+    ],
+    deps = [
+        "//Target:DriverPluginTests",
+        "@tl_expected",
+    ],
 )
 
 # `manual` keeps the suite out of `//...`; this keeps it compiling there.
