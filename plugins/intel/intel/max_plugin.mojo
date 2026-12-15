@@ -24,7 +24,7 @@ from std._gpu.host.info import GPUInfo
 from max._plugin._shuffle import shuffle_words
 from .hal_extensions import LevelZeroHALExtensions
 from .targets import IntelXe2
-from max._plugin._trait import MaxPlugin, MaxPluginHooks, _check_dims_in_range
+from max._plugin._trait import MaxPlugin, MaxPluginHooks
 from max._driver.max_license.hal.execution_config.gpu_execution_config import (
     GPUExecutionConfiguration,
     _to_gpu_execution_config,
@@ -104,8 +104,6 @@ struct LevelZeroMaxPluginHooks[hooks_target: CompilationTarget](MaxPluginHooks):
         args: Args,
         execution_config: Self.ExecutionConfigType,
     ) raises HALError:
-        _check_dims_in_range(execution_config.get_grid_dim(), "grid_dim")
-        _check_dims_in_range(execution_config.get_block_dim(), "block_dim")
         var slots = args.slots()
         queue.execute_grid_block(
             func,
