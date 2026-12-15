@@ -281,6 +281,7 @@ register_toolchains(
     "//plugins/dragonfly/bazel/toolchain:all",
     "//plugins/example/bazel/toolchain:all",
     "//plugins/opencl/bazel/toolchain:all",
+    "//plugins/intel-gpu/bazel/toolchain:all",
 )
 
 # Headers only, for //plugins/opencl's driver, which opens the OpenCL
