@@ -24,12 +24,17 @@
 #include "LLVM/Transforms/SPIRVAddressSpacePass.h"
 
 #include "Mojo/Compiler/Target/TargetBackend.h"
+#include "SPIRVCommandLine.h"
 #include "SPIRVInit.h"
+#include "SPIRVSubtarget.h"
+#include "SPIRVTargetMachine.h"
 #include "Target/Host/HostBackend.h"
 
 #include "llvm/ADT/SmallPtrSet.h"
-#include "llvm/IR/Constants.h"
+#include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstIterator.h"
+#include "llvm/IR/IntrinsicInst.h"
+#include "llvm/IR/Constants.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Passes/PassBuilder.h"
@@ -37,6 +42,69 @@
 
 namespace M::KGEN {
 namespace {
+
+/// The SPIR-V extensions Intel's driver supports. LLVM's SPIR-V backend reads
+/// `-spirv-ext` from the target machine's library options, which the host does
+/// not fill, so they are set on the subtarget directly.
+void enableIntelExtensions(llvm::TargetMachine &tm) {
+  static const llvm::ExtensionSet extensions = [] {
+    const char *names = "+SPV_EXT_shader_atomic_float_add,"
+                        "+SPV_EXT_shader_atomic_float_min_max,"
+                        "+SPV_INTEL_subgroups,"
+                        "+SPV_INTEL_masked_gather_scatter,"
+                        "+SPV_EXT_relaxed_printf_string_address_space";
+    llvm::ExtensionSet enabled, disabled;
+    if (llvm::Error e = llvm::SPIRVExtensionsParser::parse(names, enabled, disabled))
+      llvm::report_fatal_error(std::move(e));
+    return enabled;
+  }();
+  auto &spirv = static_cast<llvm::SPIRVTargetMachine &>(tm);
+  const_cast<llvm::SPIRVSubtarget *>(spirv.getSubtargetImpl())
+      ->initAvailableExtensions(extensions);
+}
+
+/// Rewrites llvm.vector.splice.{left,right}, which the SPIR-V backend cannot
+/// select, as shuffles of fixed-length vectors.
+void expandVectorSplices(llvm::Module &module) {
+  llvm::SmallVector<llvm::IntrinsicInst *> splices;
+  for (llvm::Function &func : module)
+    for (llvm::Instruction &inst : llvm::instructions(func))
+      if (auto *ii = llvm::dyn_cast<llvm::IntrinsicInst>(&inst))
+        if ((ii->getIntrinsicID() == llvm::Intrinsic::vector_splice_left ||
+             ii->getIntrinsicID() == llvm::Intrinsic::vector_splice_right) &&
+            llvm::isa<llvm::FixedVectorType>(ii->getType()))
+          splices.push_back(ii);
+  for (llvm::IntrinsicInst *ii : splices) {
+    llvm::IRBuilder<> b(ii);
+    bool left = ii->getIntrinsicID() == llvm::Intrinsic::vector_splice_left;
+    llvm::Value *v1 = ii->getArgOperand(0), *v2 = ii->getArgOperand(1);
+    llvm::Value *off = ii->getArgOperand(2);
+    unsigned n = llvm::cast<llvm::FixedVectorType>(ii->getType())->getNumElements();
+    llvm::Value *result;
+    if (auto *c = llvm::dyn_cast<llvm::ConstantInt>(off)) {
+      uint64_t start = left ? c->getZExtValue() : n - c->getZExtValue();
+      llvm::SmallVector<int> mask;
+      for (unsigned i = 0; i < n; ++i)
+        mask.push_back(start + i);
+      result = b.CreateShuffleVector(v1, v2, mask);
+    } else {
+      llvm::Value *nv = b.getInt32(n);
+      llvm::Value *start = left ? off : b.CreateSub(nv, off);
+      result = llvm::PoisonValue::get(ii->getType());
+      for (unsigned i = 0; i < n; ++i) {
+        llvm::Value *idx = b.CreateAdd(start, b.getInt32(i));
+        llvm::Value *inV1 = b.CreateICmpULT(idx, nv);
+        llvm::Value *e = b.CreateSelect(
+            inV1, b.CreateExtractElement(v1, idx),
+            b.CreateExtractElement(v2, b.CreateSub(idx, nv)));
+        result = b.CreateInsertElement(result, e, i);
+      }
+    }
+    ii->replaceAllUsesWith(result);
+    ii->eraseFromParent();
+  }
+}
+
 
 /// Whether `entry` or a function it calls uses sub-group builtins or ray queries.
 bool usesSubgroups(llvm::Function &entry) {
@@ -67,6 +135,7 @@ public:
   // as `llc` wrote it rather than linked into a shared object.
   ErrorOr<BufferRef> emitObject(llvm::Module &module,
                                 EmitContext &ctx) const override {
+    expandVectorSplices(module);
     WriteableBufferRef codeBuf = WriteableBuffer::get();
     if (ErrorOrSuccess error =
             ctx.runLlc(module, *codeBuf, /*createObjectFile=*/true)) {
@@ -101,8 +170,9 @@ public:
                                        llvm::Type::getInt32Ty(ctx), 16))));
   }
 
-  void finalizeModuleForTarget(llvm::Module &module, llvm::TargetMachine &,
+  void finalizeModuleForTarget(llvm::Module &module, llvm::TargetMachine &tm,
                                llvm::StringRef) const override {
+    enableIntelExtensions(tm);
     // The features string names the host-side target's features, which the
     // SPIR-V backend does not know either.
     for (llvm::Function &fn : module) {
