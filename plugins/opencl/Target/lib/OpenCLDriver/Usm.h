@@ -38,6 +38,7 @@ struct UsmApi {
   clMemBlockingFreeINTEL_fn clMemBlockingFreeINTEL = nullptr;
   clEnqueueMemcpyINTEL_fn clEnqueueMemcpyINTEL = nullptr;
   clEnqueueMemFillINTEL_fn clEnqueueMemFillINTEL = nullptr;
+  clGetMemAllocInfoINTEL_fn clGetMemAllocInfoINTEL = nullptr;
   /// Binds pointer arguments in `M_driver_queue_execute`. Resolved with the
   /// rest so a device that cannot pass a USM pointer to a kernel never gets
   /// memory it cannot use.

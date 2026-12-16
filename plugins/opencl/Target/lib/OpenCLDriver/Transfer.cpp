@@ -36,19 +36,30 @@ static M_driver_status_t viewAddress(M_driver_memory_view_t view,
   return M_DRIVER_STATUS_SUCCESS;
 }
 
-/// On a non-blocking queue the copy reads or writes host memory after this
-/// returns, so a host buffer must stay alive until the next synchronize.
+static bool isPageable(const TransferQueue &queue, const void *pointer) {
+  cl_unified_shared_memory_type_intel type = CL_MEM_TYPE_UNKNOWN_INTEL;
+  const UsmApi *usm = usmApi(queue);
+  return usm == nullptr ||
+         usm->clGetMemAllocInfoINTEL(queue.context->context, pointer,
+                                     CL_MEM_ALLOC_TYPE_INTEL, sizeof(type),
+                                     &type, nullptr) != CL_SUCCESS ||
+         type == CL_MEM_TYPE_UNKNOWN_INTEL;
+}
+
 static M_driver_status_t memcpyUsm(const TransferQueue &queue, void *dst,
-                                   const void *src, uint64_t size) {
+                                   const void *src, uint64_t size,
+                                   const void *host = nullptr) {
   // The runtime rejects a zero-byte copy, which the HAL allows.
   if (size == 0)
     return M_DRIVER_STATUS_SUCCESS;
   const UsmApi *usm = usmApi(queue);
   if (usm == nullptr)
     return M_DRIVER_STATUS_UNSUPPORTED;
+  // As CUDA: the caller may free or reuse pageable host memory on return.
+  const bool blocking = queue.blocking || (host && isPageable(queue, host));
   return toDriverStatus(usm->clEnqueueMemcpyINTEL(
-      queue.queue, queue.blocking ? CL_TRUE : CL_FALSE, dst, src, size, 0,
-      nullptr, nullptr));
+      queue.queue, blocking ? CL_TRUE : CL_FALSE, dst, src, size, 0, nullptr,
+      nullptr));
 }
 
 M_driver_status_t copyToDevice(const TransferQueue &queue,
@@ -56,7 +67,7 @@ M_driver_status_t copyToDevice(const TransferQueue &queue,
   void *dstAddress = nullptr;
   if (M_driver_status_t status = viewAddress(dst, dst->size, &dstAddress))
     return status;
-  return memcpyUsm(queue, dstAddress, src, dst->size);
+  return memcpyUsm(queue, dstAddress, src, dst->size, src);
 }
 
 M_driver_status_t copyFromDevice(const TransferQueue &queue, void *dst,
@@ -64,7 +75,7 @@ M_driver_status_t copyFromDevice(const TransferQueue &queue, void *dst,
   void *srcAddress = nullptr;
   if (M_driver_status_t status = viewAddress(src, src->size, &srcAddress))
     return status;
-  return memcpyUsm(queue, dst, srcAddress, src->size);
+  return memcpyUsm(queue, dst, srcAddress, src->size, dst);
 }
 
 M_driver_status_t copyIntraDevice(const TransferQueue &queue,

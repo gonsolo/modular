@@ -60,7 +60,8 @@ std::optional<UsmApi> resolveUsm(const OpenCLApi &api, cl_platform_id platform,
   bool resolved =
       RESOLVE(clHostMemAllocINTEL) && RESOLVE(clDeviceMemAllocINTEL) &&
       RESOLVE(clMemBlockingFreeINTEL) && RESOLVE(clEnqueueMemcpyINTEL) &&
-      RESOLVE(clEnqueueMemFillINTEL) && RESOLVE(clSetKernelArgMemPointerINTEL);
+      RESOLVE(clEnqueueMemFillINTEL) && RESOLVE(clSetKernelArgMemPointerINTEL) &&
+      RESOLVE(clGetMemAllocInfoINTEL);
 #undef RESOLVE
   if (!resolved)
     return std::nullopt;
