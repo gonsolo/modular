@@ -24,11 +24,11 @@ from ._trait import DefaultTargets, MaxPlugin
 from .cuda.targets import CudaTargets
 from .hip.targets import HipTargets
 from .metal.targets import MetalTargets
-from .intel.targets import IntelTargets
+from .intel import LevelZeroMaxPlugin, LevelZeroTargets
 
 # The template target carries its MAX plugin in its payload, as the builtin
 # targets do, so this stays the same as the base.
-comptime MAX_PLUGINS = PluginSelector[Trait=MaxPlugin]
+comptime MAX_PLUGINS = PluginSelector[Trait=MaxPlugin, LevelZeroMaxPlugin]
 
 # `DefaultTargets` must stay first: it holds the "no accelerator" placeholder
 # that target-list consumers skip by position.
@@ -38,5 +38,5 @@ comptime TARGETS = TypeList.Of[
     CudaTargets,
     HipTargets,
     MetalTargets,
-    IntelTargets,
+    LevelZeroTargets,
 ]()

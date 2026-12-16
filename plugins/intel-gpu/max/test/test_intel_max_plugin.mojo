@@ -15,13 +15,13 @@
 from std.testing import TestSuite
 
 from max._plugin import MaxPluginForTarget
-from max._plugin.intel import IntelMaxPluginHooks
-from max._plugin.intel.targets import _xe2_target
+from max._plugin.intel import LevelZeroMaxPluginHooks
+from max._plugin.intel.targets import _intel_xe2_target as _xe2_target
 
 
 def test_xe2_selects_intel_max_plugin() raises:
     comptime target = _xe2_target
-    comptime assert MaxPluginForTarget[target] == IntelMaxPluginHooks
+    comptime assert MaxPluginForTarget[target] == LevelZeroMaxPluginHooks[target]
 
 
 def main() raises:

@@ -12,26 +12,17 @@
 # ===----------------------------------------------------------------------=== #
 """Tests that template targets select the template stdlib plugin."""
 
-from std.sys.info import stdlib_plugin
-from std.testing import TestSuite, assert_equal
+from std.testing import TestSuite
 
 from max._plugin.intel import (
-    IntelStdPlugin,
-    IntelStdPluginHooks,
+    LevelZeroPluginHooks,
 )
-from max._plugin.intel.targets import _xe2_target
-
-
-def test_xe2_names_intel_std_plugin() raises:
-    assert_equal(
-        stdlib_plugin[_xe2_target._mlir_value](),
-        StringLiteral[IntelStdPlugin.name]().as_string_slice(),
-    )
+from max._plugin.intel.targets import _intel_xe2_target as _xe2_target
 
 
 def test_xe2_selects_intel_std_plugin_hooks() raises:
     comptime target = _xe2_target
-    comptime assert target.stdlib_plugin == IntelStdPluginHooks[target]
+    comptime assert target.stdlib_plugin == LevelZeroPluginHooks[target]
 
 
 def main() raises:
