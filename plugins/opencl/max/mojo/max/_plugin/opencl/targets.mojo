@@ -100,8 +100,8 @@ struct OpenCLTargetCollection(TargetAcceleratorCollection):
 # ===-----------------------------------------------------------------------===#
 
 comptime BmgG21Family = AcceleratorArchitectureFamily(
-    # Largest of CL_DEVICE_SUB_GROUP_SIZES_INTEL (16 32).
-    warp_size=32,
+    # Of CL_DEVICE_SUB_GROUP_SIZES_INTEL (16 32), the one the compiler plugin requires.
+    warp_size=16,
     # OpenCL reports no per-compute-unit thread limit, so this repeats
     # CL_DEVICE_MAX_WORK_GROUP_SIZE.
     threads_per_multiprocessor=1024,

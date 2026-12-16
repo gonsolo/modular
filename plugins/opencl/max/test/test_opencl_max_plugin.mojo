@@ -38,7 +38,7 @@ def test_targets_select_opencl_max_plugin() raises:
 
 
 def test_warp_size_per_target() raises:
-    assert_equal(OpenCLMaxPluginHooks[_bmg_g21_target].warp_size, 32)
+    assert_equal(OpenCLMaxPluginHooks[_bmg_g21_target].warp_size, 16)
     assert_equal(OpenCLMaxPluginHooks[_pocl_cpu_target].warp_size, 1)
     assert_equal(OpenCLMaxPluginHooks[_intel_cpu_target].warp_size, 16)
 
@@ -54,7 +54,7 @@ def test_warp_size_of_built_target() raises:
     comptime if arch == "pocl-cpu":
         assert_equal(warp_size, 1)
     elif arch == "bmg-g21":
-        assert_equal(warp_size, 32)
+        assert_equal(warp_size, 16)
     elif arch == "intel-cpu":
         assert_equal(warp_size, 16)
     else:

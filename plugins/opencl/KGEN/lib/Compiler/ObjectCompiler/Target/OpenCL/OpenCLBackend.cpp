@@ -27,12 +27,33 @@
 #include "SPIRVInit.h"
 #include "Target/Host/HostBackend.h"
 
+#include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/IR/Constants.h"
+#include "llvm/IR/InstIterator.h"
+#include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/TargetParser/Triple.h"
 
 namespace M::KGEN {
 namespace {
+
+/// Whether `entry` or a function it calls uses sub-group builtins or ray queries.
+bool usesSubgroups(llvm::Function &entry) {
+  llvm::SmallPtrSet<llvm::Function *, 32> seen{&entry};
+  llvm::SmallVector<llvm::Function *> work{&entry};
+  while (!work.empty())
+    for (llvm::Instruction &inst : llvm::instructions(*work.pop_back_val()))
+      if (auto *call = llvm::dyn_cast<llvm::CallBase>(&inst))
+        if (llvm::Function *callee = call->getCalledFunction()) {
+          if (callee->getName().contains("sub_group") ||
+              callee->getName().starts_with("intel_"))
+            return true;
+          if (seen.insert(callee).second)
+            work.push_back(callee);
+        }
+  return false;
+}
 
 class OpenCLBackend final : public HostBackend {
 public:
@@ -64,6 +85,20 @@ public:
     CompilationOptions adjusted = options;
     adjusted.targetCpu = "";
     return adjusted;
+  }
+
+  // The MAX hooks report a warp size of 16, so a kernel that can observe the
+  // width gets that one unless it names its own.
+  void attachCodegenAttributes(llvm::Function *kernelEntry) const override {
+    if (kernelEntry->getMetadata("intel_reqd_sub_group_size") ||
+        !usesSubgroups(*kernelEntry))
+      return;
+    llvm::LLVMContext &ctx = kernelEntry->getContext();
+    kernelEntry->setMetadata(
+        "intel_reqd_sub_group_size",
+        llvm::MDNode::get(ctx, llvm::ConstantAsMetadata::get(
+                                   llvm::ConstantInt::get(
+                                       llvm::Type::getInt32Ty(ctx), 16))));
   }
 
   void finalizeModuleForTarget(llvm::Module &module, llvm::TargetMachine &,
