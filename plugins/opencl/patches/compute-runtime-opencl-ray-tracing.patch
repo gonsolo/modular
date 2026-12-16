@@ -1,0 +1,70 @@
+diff --git a/opencl/source/command_queue/hardware_interface_xehp_and_later.inl b/opencl/source/command_queue/hardware_interface_xehp_and_later.inl
+index 6936a49083..43c6211339 100644
+--- a/opencl/source/command_queue/hardware_interface_xehp_and_later.inl
++++ b/opencl/source/command_queue/hardware_interface_xehp_and_later.inl
+@@ -181,7 +181,8 @@ inline void HardwareInterface<GfxFamily>::programWalker(
+         .requiredDispatchWalkOrder = kernelAttributes.dispatchWalkOrder,
+         .maxFrontEndThreads = device.getDeviceInfo().maxFrontEndThreads,
+         .requiredSystemFence = kernelSystemAllocation && walkerArgs.event != nullptr,
+-        .hasSample = kernelInfo.kernelDescriptor.kernelAttributes.flags.hasSample};
++        .hasSample = kernelInfo.kernelDescriptor.kernelAttributes.flags.hasSample,
++        .kernelUsesRayTracing = kernelInfo.kernelDescriptor.kernelAttributes.flags.hasRTCalls};
+ 
+     HardwareInterfaceHelper::setEncodeWalkerArgsExt(encodeWalkerArgs, kernelInfo);
+ 
+diff --git a/opencl/source/kernel/kernel.cpp b/opencl/source/kernel/kernel.cpp
+index e130d1aa6d..650fd80b6b 100644
+--- a/opencl/source/kernel/kernel.cpp
++++ b/opencl/source/kernel/kernel.cpp
+@@ -28,6 +28,7 @@
+ #include "shared/source/helpers/kernel_helpers.h"
+ #include "shared/source/helpers/patch_store_operation.h"
+ #include "shared/source/helpers/ptr_math.h"
++#include "shared/source/helpers/ray_tracing_helper.h"
+ #include "shared/source/helpers/simd_helper.h"
+ #include "shared/source/helpers/surface_format_info.h"
+ #include "shared/source/kernel/local_ids_cache.h"
+@@ -337,6 +338,26 @@ cl_int Kernel::initialize() {
+     } else {
+         this->kernelHasIndirectAccess = true;
+     }
++    if (kernelDescriptor.kernelAttributes.flags.hasRTCalls) {
++        if (!hwInfo.caps.rayTracingSupported) {
++            return CL_INVALID_KERNEL;
++        }
++        auto &neoDevice = pClDevice->getDevice();
++        neoDevice.initializeRayTracing(RayTracingHelper::maxBvhLevels);
++        auto rtInfo = neoDevice.getRTDispatchGlobals(RayTracingHelper::maxBvhLevels);
++        if (rtInfo == nullptr) {
++            return CL_OUT_OF_RESOURCES;
++        }
++        auto address = rtInfo->rtDispatchGlobalsArray->getGpuAddressToPatch();
++        const auto &arg = kernelDescriptor.payloadMappings.implicitArgs.rtDispatchGlobals;
++        if (isValidOffset(arg.stateless)) {
++            patchPointer(ArrayRef<uint8_t>(reinterpret_cast<uint8_t *>(crossThreadData), crossThreadDataSize), arg, static_cast<uintptr_t>(address));
++        }
++        if (pImplicitArgs) {
++            pImplicitArgs->setRtGlobalBufferPtr(address);
++        }
++    }
++
+     provideInitializationHints();
+     // resolve the new kernel info to account for kernel handlers
+     // I think by this time we have decoded the binary and know the number of args etc.
+@@ -1331,6 +1352,16 @@ void Kernel::makeResident(CommandStreamReceiver &commandStreamReceiver) {
+         commandStreamReceiver.makeResident(*gfxAlloc);
+     }
+ 
++    if (getDescriptor().kernelAttributes.flags.hasRTCalls) {
++        auto &neoDevice = clDevice.getDevice();
++        auto rtInfo = neoDevice.getRTDispatchGlobals(RayTracingHelper::maxBvhLevels);
++        for (auto rtStack : rtInfo->rtStacks) {
++            commandStreamReceiver.makeResident(*rtStack);
++        }
++        commandStreamReceiver.makeResident(*rtInfo->rtDispatchGlobalsArray);
++        commandStreamReceiver.makeResident(*neoDevice.getRTMemoryBackedBuffer());
++    }
++
+     auto pageFaultManager = program->peekExecutionEnvironment().memoryManager->getPageFaultManager();
+ 
+     for (auto gfxAlloc : kernelUnifiedMemoryGfxAllocations) {
