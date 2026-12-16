@@ -141,7 +141,7 @@ private:
 /// are refused; so are empty ones, which the HAL does not pass at all.
 std::string unsupportedKernelArgReason(mlir::Type type) {
   if (isBool(type))
-    return "a Bool (i1), which has no OpenCL kernel argument size";
+    return "";
   if (isScalar(type) || mlir::isa<LLVM::LLVMPointerType>(type))
     return "";
   if (auto vector = mlir::dyn_cast<mlir::VectorType>(type)) {

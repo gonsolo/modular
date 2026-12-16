@@ -772,6 +772,8 @@ private:
       SmallVector<Type *> elements;
       bool differs = false;
       for (Type *element : st->elements()) {
+    if (type->isIntegerTy(1))
+      return Type::getInt8Ty(ctx);
         elements.push_back(kernelParamType(element));
         differs |= elements.back() != types.remapType(element);
       }
@@ -805,6 +807,11 @@ private:
           toBodyType(out.back(), GetElementPtrInst::getTypeAtIndex(to, i), out,
                      name + "." + Twine(i));
       out.push_back(InsertValueInst::Create(rebuilt, member, {i},
+    if (to->isIntegerTy(1)) {
+      out.push_back(new ICmpInst(CmpInst::ICMP_NE, value,
+                                 ConstantInt::get(value->getType(), 0), name));
+      return out.back();
+    }
                                             i + 1 == numMembers ? name : ""));
       rebuilt = out.back();
     }
