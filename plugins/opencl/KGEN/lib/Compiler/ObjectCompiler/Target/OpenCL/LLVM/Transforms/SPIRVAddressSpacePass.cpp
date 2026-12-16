@@ -470,6 +470,7 @@ private:
       return diags.report(fn, &call, "indirect call is not supported");
     if (callee->isDeclaration() && !callee->isIntrinsic() &&
         classifyHeapCall(*callee) == HeapCall::None &&
+        !callee->getName().starts_with("intel_") &&
         typeHasPointer(callee->getFunctionType()))
       diags.report(
           fn, &call,
@@ -728,6 +729,19 @@ private:
         // (rejection 6); an unreferenced one is dead.
         if (typeHasPointer(fn.getFunctionType()) && fn.use_empty())
           deadDeclarations.push_back(&fn);
+        if (!fn.use_empty() && fn.getName().starts_with("intel_") &&
+            typeHasPointer(fn.getFunctionType()) &&
+            classifyHeapCall(fn) == HeapCall::None) {
+          // Intel's ray query builtins are unmangled: they take the mapped pointer types.
+          auto *type = cast<FunctionType>(types.remapType(fn.getFunctionType()));
+          Function *replacement = Function::Create(
+              type, fn.getLinkage(), fn.getAddressSpace(), "", &module);
+          replacement->takeName(&fn);
+          replacement->copyAttributesFrom(&fn);
+          replacedDeclarations.push_back(&fn);
+          vmap[&fn] = replacement;
+          continue;
+        }
         vmap[&fn] = &fn;
         continue;
       }
@@ -758,6 +772,8 @@ private:
   // that changes becomes a literal struct or array: the backend emits
   // `OpTypeStruct` either way, and the body keeps rule 2's type.
   Type *kernelParamType(Type *type) {
+    if (type->isIntegerTy(1))
+      return Type::getInt8Ty(ctx);
     if (auto *ptr = dyn_cast<PointerType>(type))
       return ptr->getAddressSpace() == kMojoGeneric
                  ? PointerType::get(ctx, kCrossWorkgroup)
@@ -772,8 +788,6 @@ private:
       SmallVector<Type *> elements;
       bool differs = false;
       for (Type *element : st->elements()) {
-    if (type->isIntegerTy(1))
-      return Type::getInt8Ty(ctx);
         elements.push_back(kernelParamType(element));
         differs |= elements.back() != types.remapType(element);
       }
@@ -793,6 +807,11 @@ private:
                            const Twine &name) {
     if (value->getType() == to)
       return value;
+    if (to->isIntegerTy(1)) {
+      out.push_back(new ICmpInst(CmpInst::ICMP_NE, value,
+                                 ConstantInt::get(value->getType(), 0), name));
+      return out.back();
+    }
     if (isa<PointerType>(to)) {
       out.push_back(new AddrSpaceCastInst(value, to, name));
       return out.back();
@@ -807,11 +826,6 @@ private:
           toBodyType(out.back(), GetElementPtrInst::getTypeAtIndex(to, i), out,
                      name + "." + Twine(i));
       out.push_back(InsertValueInst::Create(rebuilt, member, {i},
-    if (to->isIntegerTy(1)) {
-      out.push_back(new ICmpInst(CmpInst::ICMP_NE, value,
-                                 ConstantInt::get(value->getType(), 0), name));
-      return out.back();
-    }
                                             i + 1 == numMembers ? name : ""));
       rebuilt = out.back();
     }
@@ -951,6 +965,8 @@ private:
       eraseUnused(*fn);
     for (Function *fn : deadDeclarations)
       eraseUnused(*fn);
+    for (Function *fn : replacedDeclarations)
+      eraseUnused(*fn);
     // Rule 1 leaves the Generic-typed lifetime declarations unused.
     for (Function &fn : make_early_inc_range(module))
       if (fn.isIntrinsic() && fn.use_empty())
@@ -980,6 +996,7 @@ private:
   std::vector<std::pair<Function *, Function *>> functionPairs;
   std::vector<Function *> oldIntrinsics;
   std::vector<Function *> deadDeclarations;
+  SmallVector<Function *> replacedDeclarations;
 };
 
 //===----------------------------------------------------------------------===//
