@@ -59,3 +59,6 @@ Outside this directory the template touches the module files
 `oss/modular/bazel/common.MODULE.bazel`) and imports `bazel/intel_gpu.bazelrc`
 from `.bazelrc` and `oss/modular/.bazelrc`, all additive and gated on the
 platform. It also has a line in `.github/CODEOWNERS`.
+
+`bazel build @intel_gpu_driver//:driver` builds IGC, gmmlib and the compute runtime
+from pinned sources with the fixes in `bazel/patches/`.
