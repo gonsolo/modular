@@ -27,8 +27,8 @@ def _opencl_gpu_id_fn[
     name: StaticString, dim: StaticString
 ]() -> OptionalReg[_GPUIdPluginHookFnType]:
     """Returns the OpenCL work-item query behind `name`, or `None` for a
-    thread block cluster id or a lane id, which OpenCL C has no builtin for."""
-    comptime if _is_cluster_id(name) or name == "lane_id":
+    thread block cluster id, which SPIR-V does not have."""
+    comptime if _is_cluster_id(name):
         return None
     else:
         return comptime (
@@ -47,7 +47,9 @@ def _opencl_gpu_id[name: StaticString, dim: StaticString]() -> Int:
     comptime index = UInt32(0) if dim == "x" else (
         UInt32(1) if dim == "y" else UInt32(2)
     )
-    comptime if name == "thread_idx":
+    comptime if name == "lane_id":
+        return Int(external_call["_Z22get_sub_group_local_idv", UInt32]())
+    elif name == "thread_idx":
         return Int(external_call["_Z12get_local_idj", UInt64](index))
     elif name == "block_idx":
         return Int(external_call["_Z12get_group_idj", UInt64](index))

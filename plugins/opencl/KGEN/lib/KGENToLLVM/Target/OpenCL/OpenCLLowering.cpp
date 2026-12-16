@@ -64,6 +64,10 @@ constexpr llvm::StringLiteral kConvergentBuiltins[] = {
     "_Z7barrierj",
     // sub_group_broadcast(uint, uint) -> OpGroupBroadcast, Subgroup scope.
     "_Z19sub_group_broadcastjj",
+    // MAX's `vote_fn`, `shuffle_idx_fn` and `syncwarp_fn`.
+    "_Z16sub_group_balloti",
+    "_Z17sub_group_shufflejj",
+    "_Z17sub_group_barrierj",
 };
 
 bool isConvergentBuiltin(llvm::StringRef name) {
