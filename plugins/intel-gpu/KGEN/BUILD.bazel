@@ -2,19 +2,29 @@ load("//bazel:api.bzl", "modular_shared_library")
 
 package(default_visibility = ["//visibility:public"])
 
-# The Mojo compiler plugin, `dlopen`'d through `MODULAR_COMPILER_PLUGINS`. It
-# contributes no `M_KGEN_*` entry points, so it links against nothing in the
-# monorepo: the only payload is a static constructor, and the loader treats a
-# successful `dlopen` as a successful load.
+# The Mojo compiler plugin, `dlopen`'d through `MODULAR_COMPILER_PLUGINS`. It claims the SPIR-V triples and compiles
+# kernels with LLVM's SPIR-V backend, which libLLVM lacks and the plugin links statically. It shares the host's LLVM,
+# MLIR and TargetTraits, so both sides agree on one copy of each.
 modular_shared_library(
     name = "mojo-compiler-plugin",
     srcs = glob(["lib/**/*.cpp"]),
-    copts = [
-        # The plugin's whole payload is a file-static object, which the
-        # monorepo's warning set otherwise rejects.
-        "-Wno-global-constructors",
+    hdrs = glob(["lib/**/*.h"]),
+    dynamic_deps = [
+        "//Mojo:KGENPassCLOptions",
+        "//Mojo:TargetTraitsShared",
+        "//Support:Globals",
+        "//bazel/internal:MLIR",
+        "@llvm-project//llvm:LLVM",
     ],
-    # The macro defaults this to ["include"]; this package has no such
-    # directory and exports no headers.
-    includes = [],
+    includes = ["lib/Target/Intel"],
+    deps = [
+        "//Mojo:HostBackend",
+        "//Mojo:KGENToLLVM",
+        "//Mojo:TargetLowering",
+        "//Support:SymbolExport",
+        "@llvm-project//llvm:SPIRVCodeGen",
+        "@llvm-project//mlir:IR",
+        "@llvm-project//mlir:LLVMDialect",
+        "@llvm-project//mlir:Pass",
+    ],
 )
